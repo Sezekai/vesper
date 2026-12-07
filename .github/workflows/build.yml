@@ -1,0 +1,96 @@
+name: Build and release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.0
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Run the tests
+        run: flutter test
+
+      - name: Read the version
+        id: ver
+        shell: pwsh
+        run: |
+          $line = Select-String -Path pubspec.yaml -Pattern '^version:\s*([0-9]+\.[0-9]+\.[0-9]+)' | Select-Object -First 1
+          $v = $line.Matches[0].Groups[1].Value
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Version $v"
+
+      - name: Build
+        run: flutter build windows --release --dart-define=VESPER_VERSION=${{ steps.ver.outputs.version }}
+
+      - name: Add licences
+        shell: pwsh
+        run: |
+          $dst = "build\windows\x64\runner\Release\licences"
+          New-Item -ItemType Directory -Force -Path $dst | Out-Null
+          Copy-Item "assets\fonts\Inter-OFL.txt", "assets\fonts\JetBrainsMono-OFL.txt" $dst
+
+      - name: Self-test the packaged app
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "vesper-root"
+          $data = Join-Path $env:RUNNER_TEMP "vesper-data"
+          New-Item -ItemType Directory -Force -Path $root, $data | Out-Null
+          $env:VESPER_ROOT = $root
+          $env:VESPER_DATA = $data
+          New-Item -ItemType Directory -Force -Path "selftest-shots" | Out-Null
+          foreach ($w in @("1100", "1440", "1920")) {
+            $env:VESPER_SHOT_WIDTH = $w
+            Remove-Item -Recurse -Force (Join-Path $data "*") -ErrorAction SilentlyContinue
+            Remove-Item -Recurse -Force (Join-Path $root "*") -ErrorAction SilentlyContinue
+            $p = Start-Process -FilePath "build\windows\x64\runner\Release\Vesper.exe" -ArgumentList "--selftest" -PassThru
+            if (-not $p.WaitForExit(300000)) { $p.Kill(); Write-Host "Self-test timed out at $w" }
+            $report = Join-Path $data "logs\selftest.txt"
+            if (Test-Path $report) { Get-Content $report -TotalCount 20 } else { Write-Host "No self-test report"; Get-ChildItem -Recurse $data | Format-Table FullName; exit 1 }
+            Get-ChildItem (Join-Path $data "logs") -Filter "selftest-*.png" | ForEach-Object { Copy-Item $_.FullName "selftest-shots\" }
+            Copy-Item $report "selftest-shots\selftest-$w.txt"
+            if (-not ((Get-Content $report -First 1) -eq 'SELFTEST PASSED')) { Write-Host "Self-test failed at $w"; exit 1 }
+          }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $pkg = "package\Vesper\App"
+          New-Item -ItemType Directory -Force -Path $pkg | Out-Null
+          Copy-Item -Recurse "build\windows\x64\runner\Release\*" $pkg
+          Compress-Archive -Path "package\Vesper" -DestinationPath "Vesper-v$v-windows.zip" -CompressionLevel Optimal
+          Compress-Archive -Path "selftest-shots\*" -DestinationPath "selftest-screenshots.zip"
+          Get-Item "Vesper-v$v-windows.zip" | Format-Table Name, Length
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          v="v${{ steps.ver.outputs.version }}"
+          if gh release view "$v" >/dev/null 2>&1; then
+            echo "$v is already out; raise the version to publish a new one."
+            exit 0
+          fi
+          gh release create "$v" "Vesper-$v-windows.zip" selftest-screenshots.zip --title "Vesper $v" --notes-file RELEASE_NOTES.md --target "$GITHUB_SHA"

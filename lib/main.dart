@@ -1,0 +1,357 @@
+// ignore_for_file: deprecated_member_use
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+import 'package:material_ui/material_ui.dart' hide Title;
+import 'package:path/path.dart' as p;
+import 'package:window_manager/window_manager.dart';
+
+import 'core/backup.dart';
+import 'core/dates.dart';
+import 'core/covers.dart';
+import 'core/jobs.dart';
+import 'core/log.dart';
+import 'core/model.dart';
+import 'core/paths.dart';
+import 'core/platform.dart';
+import 'core/query.dart';
+import 'core/samples.dart';
+import 'core/settings.dart';
+import 'core/store.dart';
+import 'core/win_screen.dart';
+import 'ui/add_dialog.dart';
+import 'ui/app.dart';
+import 'ui/app_icon.dart';
+import 'ui/import_page.dart';
+import 'ui/look.dart';
+import 'ui/settings_page.dart';
+import 'ui/upcoming_page.dart';
+
+const appVersion = String.fromEnvironment('VESPER_VERSION', defaultValue: 'dev');
+const _instancePort = 47661;
+final GlobalKey _shotKey = GlobalKey();
+
+Future<void> main(List<String> args) async {
+  final selftest = args.contains('--selftest') || Platform.environment['VESPER_SELFTEST'] == '1';
+  WidgetsFlutterBinding.ensureInitialized();
+
+  // One window only: a second start brings the first one forward.
+  ServerSocket? instance;
+  if (!selftest && isDesktop) {
+    try {
+      instance = await ServerSocket.bind(InternetAddress.loopbackIPv4, _instancePort);
+    } catch (_) {
+      try {
+        final s = await Socket.connect(InternetAddress.loopbackIPv4, _instancePort, timeout: const Duration(seconds: 2));
+        s.add(utf8.encode('show'));
+        await s.flush();
+        await s.close();
+      } catch (_) {}
+      exit(0);
+    }
+  }
+
+  AppPaths.I = AppPaths.resolve();
+  AppLog.I.init(AppPaths.I.logs);
+  AppLog.I.info('Vesper $appVersion starting. Data: ${AppPaths.I.data} · Covers: ${AppPaths.I.cache}');
+  _finishDataMove();
+  FlutterError.onError = (d) {
+    AppLog.I.error('Interface error', d.exception, d.stack);
+    AppLog.I.writeCrash('drawing the interface', d.exception, d.stack);
+  };
+  ui.PlatformDispatcher.instance.onError = (e, st) {
+    AppLog.I.error('Unexpected error', e, st);
+    AppLog.I.writeCrash('running', e, st);
+    return true;
+  };
+
+  Settings.I.load();
+  Look.I.load();
+
+  // Safe mode after two unclean exits in a row: the background checks stay off.
+  final marker = File(p.join(AppPaths.I.data, 'running.marker'));
+  var unclean = 0;
+  if (marker.existsSync()) unclean = (int.tryParse(marker.readAsStringSync().trim()) ?? 0) + 1;
+  marker.writeAsStringSync('$unclean');
+  final safeMode = unclean >= 2 && !selftest;
+  if (unclean >= 1) AppLog.I.warn('Vesper didn\'t close properly last time.');
+  if (safeMode) {
+    AppLog.I.warn('Vesper didn\'t close properly twice in a row, so automatic backups and release-date checks are off for this run. '
+        'They come back next time Vesper starts after closing normally.');
+  }
+
+  Store.I = Store.open(AppPaths.I.db);
+  Store.I.dailyBackup(AppPaths.I.backups);
+  final purged = Store.I.purgeTrash();
+  if (purged > 0) AppLog.I.info('$purged things had been in the trash for ${Store.trashDays} days and went for good.');
+  if (!AppPaths.I.ensureBig()) {
+    AppLog.I.warn('The covers folder ${AppPaths.I.cache} can\'t be reached. Is its drive connected? Covers show as placeholders until it is.');
+  }
+  if (selftest) {
+    addSamples(Store.I);
+    final font = double.tryParse(Platform.environment['VESPER_SHOT_FONT'] ?? '');
+    if (font != null) Look.I.cur.fontSize = font;
+  }
+  Nav.I.tab = S.all.contains(Settings.I.lastTab) ? Settings.I.lastTab : S.progress;
+
+  if (isDesktop) {
+    await windowManager.ensureInitialized();
+    final ws = Settings.I.windowState;
+    final shotW = double.tryParse(Platform.environment['VESPER_SHOT_WIDTH'] ?? '');
+    final opts = WindowOptions(
+      size: selftest ? Size(shotW ?? 1440, ((shotW ?? 1440) * 0.6).clamp(680, 1200)) : Size((ws['w'] as num?)?.toDouble() ?? 1440, (ws['h'] as num?)?.toDouble() ?? 900),
+      minimumSize: const Size(1100, 680),
+      center: ws['x'] == null || selftest,
+      title: 'Vesper',
+      titleBarStyle: TitleBarStyle.hidden,
+      backgroundColor: Look.I.t.ground,
+    );
+    await windowManager.waitUntilReadyToShow(opts, () async {
+      if (!selftest && ws['x'] != null) {
+        await windowManager.setPosition(Offset((ws['x'] as num).toDouble(), (ws['y'] as num).toDouble()));
+      }
+      await windowManager.show();
+      if (!selftest && ws['max'] == true) await windowManager.maximize();
+      await windowManager.focus();
+    });
+    windowManager.addListener(_WindowKeeper(marker));
+    await windowManager.setPreventClose(true);
+  }
+
+  instance?.listen((s) {
+    s.listen((_) {}, onDone: () async {
+      if (await windowManager.isMinimized()) await windowManager.restore();
+      await windowManager.show();
+      await windowManager.focus();
+    });
+  });
+
+  runApp(RepaintBoundary(key: _shotKey, child: const ExcludeSemantics(child: VesperApp())));
+
+  WidgetsBinding.instance.addPostFrameCallback((_) async {
+    if (selftest) {
+      await _runSelftest();
+      return;
+    }
+    AppIcon.I.start();
+    if (!safeMode) {
+      // Release dates once a day; a backup when one is due.
+      Timer(const Duration(seconds: 20), () {
+        if (DateTime.now().millisecondsSinceEpoch - Settings.I.lastRefresh > 20 * 3600 * 1000) refreshUpcoming(quiet: true);
+        autoBackupIfDue();
+      });
+      Timer.periodic(const Duration(hours: 6), (_) {
+        autoBackupIfDue();
+        Store.I.purgeTrash();
+      });
+    }
+    Timer.periodic(const Duration(minutes: 30), (_) => Store.I.dailyBackup(AppPaths.I.backups));
+    Timer.periodic(const Duration(seconds: 60), (_) {
+      final j = Jobs.I.current;
+      AppLog.I.fileOnly('Heartbeat · memory ${ProcessInfo.currentRss ~/ (1024 * 1024)} MB${j == null ? ' · idle' : ' · ${j.name}'} · ${Nav.I.screenName}');
+    });
+  });
+}
+
+class _WindowKeeper with WindowListener {
+  _WindowKeeper(this.marker);
+  final File marker;
+  Timer? _save;
+
+  void _remember() {
+    _save?.cancel();
+    _save = Timer(const Duration(milliseconds: 600), () async {
+      final max = await windowManager.isMaximized();
+      final ws = Settings.I.windowState;
+      ws['max'] = max;
+      if (!max && !await windowManager.isFullScreen()) {
+        final b = await windowManager.getBounds();
+        ws['x'] = b.left;
+        ws['y'] = b.top;
+        ws['w'] = b.width;
+        ws['h'] = b.height;
+      }
+      Settings.I.save();
+    });
+  }
+
+  @override
+  void onWindowResized() => _remember();
+  @override
+  void onWindowMoved() => _remember();
+  @override
+  void onWindowMaximize() => _remember();
+  @override
+  void onWindowUnmaximize() => _remember();
+
+  bool _closing = false;
+
+  @override
+  void onWindowClose() async {
+    if (_closing) return;
+    _closing = true;
+    try {
+      await windowManager.hide();
+    } catch (_) {}
+    Jobs.I.stop();
+    try {
+      Store.I.close();
+    } catch (_) {}
+    try {
+      marker.deleteSync();
+    } catch (_) {}
+    AppLog.I.info('Closed');
+    await AppLog.I.flush();
+    WinScreen.terminate(0);
+  }
+}
+
+/// After "Move…" of the data folder: the new place is in use, so the old copy goes.
+void _finishDataMove() {
+  try {
+    final base = Platform.environment['LOCALAPPDATA'];
+    if (base == null) return;
+    final pointer = File(AppPaths.pointerFileFor(p.join(base, 'Vesper')));
+    if (!pointer.existsSync()) return;
+    final m = jsonDecode(pointer.readAsStringSync()) as Map;
+    final old = m['old'] as String?;
+    if (old == null || old == AppPaths.I.data) return;
+    if (!File(p.join(AppPaths.I.data, 'vesper.db')).existsSync()) return;
+    for (final name in ['vesper.db', 'vesper.db-wal', 'vesper.db-shm', 'settings.json', 'appearance.json', 'cache_location.json']) {
+      final f = File(p.join(old, name));
+      if (f.existsSync()) f.deleteSync();
+    }
+    for (final d in ['logs', 'backups', 'fonts', 'browser']) {
+      final dir = Directory(p.join(old, d));
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    }
+    m.remove('old');
+    pointer.writeAsStringSync(jsonEncode(m));
+    AppLog.I.info('Finished moving the data folder to ${AppPaths.I.data}');
+  } catch (e) {
+    AppLog.I.warn('Couldn\'t tidy up after moving the data folder: $e');
+  }
+}
+
+// ---------------- self-test (CI) ----------------
+
+Future<void> _screenshot(String name) async {
+  await Future<void>.delayed(const Duration(milliseconds: 600));
+  await WidgetsBinding.instance.endOfFrame;
+  try {
+    final b = _shotKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+    if (b == null) return;
+    final img = await b.toImage(pixelRatio: 1);
+    final data = await img.toByteData(format: ui.ImageByteFormat.png);
+    if (data == null) return;
+    final suffix = Platform.environment['VESPER_SHOT_WIDTH'] ?? '';
+    File(p.join(AppPaths.I.logs, 'selftest-$name${suffix.isEmpty ? '' : '-$suffix'}.png')).writeAsBytesSync(data.buffer.asUint8List());
+  } catch (e) {
+    AppLog.I.warn('Screenshot $name failed: $e');
+  }
+}
+
+Future<void> _runSelftest() async {
+  var ok = true;
+  final out = StringBuffer();
+  void check(bool c, String what) {
+    out.writeln('${c ? 'OK  ' : 'FAIL'} $what');
+    if (!c) ok = false;
+  }
+
+  final s = Store.I;
+  final nav = Nav.I;
+  try {
+    check(s.titles.length >= 18, 'sample titles made (${s.titles.length})');
+    final fr = s.titles.firstWhere((t) => t.name.startsWith('Frieren'));
+    check(fr.start != null && fr.progress == 17, 'progress and start date recorded');
+    s.setStatus(fr, S.completed);
+    check(s.title(fr.id)!.end == Day.today() && s.title(fr.id)!.progress == 28, 'finishing sets the end date and the progress');
+    s.undo();
+    check(s.title(fr.id)!.status == S.progress, 'undo puts it back');
+    final short = ViewSpec(media: TriSet({'movie'}), minutes: Range(null, 100)).apply(s.titles);
+    check(short.length == 1 && short.first.name == 'Paprika', 'filters combine (${short.map((t) => t.name).join(', ')})');
+    check(upcomingFor(s).isNotEmpty, 'upcoming finds the next episode and future releases');
+    check(s.historyCount() > 20, 'history recorded (${s.historyCount()} changes)');
+
+    // Backup round trip.
+    final job = Job('test', (_) async => null);
+    final path = p.join(AppPaths.I.root, 'selftest-backup.vesper.zip');
+    final outFile = await exportBackup(s, path, job);
+    check(File(outFile).existsSync(), 'a backup can be made');
+    final again = await importBackup(s, outFile, job);
+    check(again.startsWith('0 new'), 'restoring the same backup adds nothing ($again)');
+
+    // Every screen, with screenshots.
+    nav.openTab(S.progress);
+    await _screenshot('library');
+    nav.openTitle(fr.id);
+    await _screenshot('title-panel');
+    nav.openTitle(fr.id, wide: true);
+    await _screenshot('title-wide');
+    nav.closeTitle();
+    nav.openTab(S.planned);
+    await _screenshot('planned');
+    Settings.I.display = 'list';
+    Settings.I.changed();
+    await _screenshot('planned-list');
+    Settings.I.display = 'compact';
+    Settings.I.changed();
+    nav.openTab(S.completed);
+    await _screenshot('completed-compact');
+    Settings.I.display = 'grid';
+    Settings.I.changed();
+    nav.go(PageId.lists);
+    await _screenshot('lists');
+    nav.openList(s.lists.firstWhere((l) => l.ranked).id);
+    await _screenshot('list-ranked');
+    nav.go(PageId.upcoming);
+    await _screenshot('upcoming');
+    Settings.I.upcomingMode = 'month';
+    Settings.I.changed();
+    await _screenshot('upcoming-month');
+    Settings.I.upcomingMode = 'list';
+    nav.go(PageId.history);
+    await _screenshot('history');
+    final gone = s.titles.firstWhere((t) => t.name == 'Saga');
+    s.delete(gone);
+    nav.go(PageId.trash);
+    await _screenshot('trash');
+    s.restore(s.title(gone.id)!);
+    for (final part in ['stats', 'library', 'lookup', 'data', 'storage', 'look']) {
+      nav.openSettings(part);
+      await _screenshot('settings-$part');
+    }
+    nav.openTab(S.progress);
+    final ctx = navKey.currentContext;
+    if (ctx != null && ctx.mounted) {
+      unawaited(showAddDialog(ctx, status: S.planned));
+      await _screenshot('add');
+      navKey.currentState?.pop();
+      unawaited(showImport(ctx));
+      await _screenshot('import');
+      navKey.currentState?.pop();
+      unawaited(showBulkAdd(ctx));
+      await _screenshot('bulk-add');
+      navKey.currentState?.pop();
+    }
+    nav.toggle('keys');
+    await _screenshot('keys');
+    nav.toggle('keys');
+    check(Covers.I.cachedPath('') == null, 'covers: an empty cover has no file');
+    check(AppLog.I.errorCount == 0, 'no errors while drawing every screen (${AppLog.I.errorCount})');
+  } catch (e, stack) {
+    check(false, 'self-test crashed: $e');
+    AppLog.I.error('Self-test crashed', e, stack);
+  }
+  final report = '${ok ? 'SELFTEST PASSED' : 'SELFTEST FAILED'}\n$out\n--- log ---\n${AppLog.I.lines.join('\n')}';
+  File(p.join(AppPaths.I.logs, 'selftest.txt')).writeAsStringSync(report);
+  await AppLog.I.flush();
+  try {
+    Store.I.close();
+  } catch (_) {}
+  exit(ok ? 0 : 1);
+}
