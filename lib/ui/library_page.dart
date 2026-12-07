@@ -18,6 +18,117 @@ import 'widgets.dart';
 
 // ---------------------------------------------------------------- shared actions
 
+/// The Library's first tab: everything, grouped by status, then category.
+const allTab = 'all';
+
+String tabLabel(String t) => t == allTab ? 'All' : S.tabName(t);
+
+/// A part of the Library: a status heading (All tab), or a category's titles.
+class _Section {
+  _Section(this.status, this.category, this.titles, this.view, {this.showHeader = true})
+      : isHeading = false,
+        count = titles.length;
+  _Section.heading(this.status, this.count)
+      : isHeading = true,
+        category = null,
+        titles = const [],
+        view = ViewSpec(),
+        showHeader = true;
+  final String status;
+  final MediaCategory? category;
+  final List<Title> titles;
+  final ViewSpec view;
+  final bool showHeader;
+  final bool isHeading;
+  final int count;
+}
+
+/// Moves a dragged title to a status and category, and (in your own order)
+/// to just before [before].
+void moveTo(String id, String status, String? category, Title? before, List<Title> shown, {bool custom = false}) {
+  final x = st.title(id);
+  if (x == null) return;
+  st.batch(() {
+    if (x.status != status) {
+      st.setStatus(x, status, category: category);
+    } else if (st.categoryIdOf(x) != category) {
+      st.moveTitle(x, category: category);
+    }
+    if (custom && before != null) st.reorder(st.title(id)!, before, shown);
+  });
+  if (x.status != status) toastAction('"${x.name}" moved to ${S.tabName(status)}', 'Undo', () => st.undo());
+}
+
+/// The strip after a category's titles: drop here to put a title at its end.
+class DropZone extends StatelessWidget {
+  const DropZone({super.key, required this.status, this.category});
+  final String status;
+  final String? category;
+  @override
+  Widget build(BuildContext context) => DragTarget<String>(
+        onWillAcceptWithDetails: (d) => st.title(d.data) != null,
+        onAcceptWithDetails: (d) {
+          final x = st.title(d.data);
+          if (x == null) return;
+          st.batch(() {
+            if (x.status != status) {
+              st.setStatus(x, status, category: category);
+            } else {
+              st.moveTitle(x, category: category);
+            }
+          });
+        },
+        builder: (context, cand, _) => Container(
+          height: 18,
+          margin: const EdgeInsets.symmetric(horizontal: 12),
+          alignment: Alignment.center,
+          child: cand.isEmpty ? null : Container(height: 3, decoration: BoxDecoration(gradient: lk.grad, borderRadius: BorderRadius.circular(2))),
+        ),
+      );
+}
+
+/// The types along the top: click one to show only that type, Ctrl+click to
+/// add another, click it again (or "All types") to show everything.
+class TypeBar extends StatelessWidget {
+  const TypeBar({super.key, required this.spec, required this.pool, required this.onChanged});
+  final ViewSpec spec;
+  final Iterable<Title> pool;
+  final ValueChanged<ViewSpec> onChanged;
+  @override
+  Widget build(BuildContext context) {
+    final counts = <String, int>{};
+    for (final t in pool) {
+      counts[t.media] = (counts[t.media] ?? 0) + 1;
+    }
+    final types = mediaTypes.where((m) => counts.containsKey(m.id) || spec.media.inc.contains(m.id)).toList();
+    if (types.length < 2 && spec.media.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Wrap(spacing: 6, runSpacing: 6, children: [
+        Pill('All types', active: spec.media.isEmpty, onTap: () => onChanged(spec.copy()..media = TriSet())),
+        for (final m in types)
+          Pill(
+            '${m.plural}  ${counts[m.id] ?? 0}',
+            active: spec.media.inc.contains(m.id),
+            negative: spec.media.exc.contains(m.id),
+            onTap: () {
+              final c = spec.copy();
+              if (ctrlDown) {
+                if (!c.media.inc.remove(m.id)) c.media.inc.add(m.id);
+                c.media.exc.remove(m.id);
+              } else if (c.media.inc.length == 1 && c.media.inc.contains(m.id)) {
+                c.media = TriSet();
+              } else {
+                c.media = TriSet({m.id});
+              }
+              onChanged(c);
+            },
+          ),
+      ]),
+    );
+  }
+}
+
 /// One more (or one less) episode, chapter, page… Offers to finish it at the end.
 void bumpProgress(BuildContext context, Title t, int by) {
   if (t.mt.isMovie) {
@@ -77,7 +188,7 @@ Future<void> titleMenu(BuildContext anchor, Title t) async {
     if (cats.isNotEmpty) ('Category…', Icons.folder_outlined, 'category'),
     ('Add to a list…', Icons.playlist_add, 'list'),
     (t.favourite ? 'Not a favourite' : 'Favourite', t.favourite ? Icons.favorite : Icons.favorite_border, 'fav'),
-    ('Open full page', Icons.open_in_full, 'wide'),
+    ('Open', Icons.open_in_new, 'wide'),
     ('', null, '-'),
     ('Move to trash', Icons.delete_outline, 'delete'),
   ], width: 240);
@@ -90,7 +201,7 @@ Future<void> titleMenu(BuildContext anchor, Title t) async {
   if (r == 'category') await pickCategoryFor(anchor, [t]);
   if (r == 'list') await addToListMenu(anchor, [t.id]);
   if (r == 'fav') st.update(t, {'favourite': !t.favourite});
-  if (r == 'wide') Nav.I.openTitle(t.id, wide: true);
+  if (r == 'wide') Nav.I.openTitle(t.id);
   if (r == 'delete' && anchor.mounted) await deleteWithConfirm(anchor, t);
 }
 
@@ -161,31 +272,66 @@ class _LibraryPageState extends State<LibraryPage> {
 
   Widget _build(BuildContext context) {
     final spec = viewFor(tabKey)..text = Nav.I.search;
-    final inTab = st.inTab(tab).toList();
-    final cats = st.categoriesOf(tab);
-    // Sections: each category (with its own view if it has one), then the uncategorised.
-    final sections = <(MediaCategory?, List<Title>, ViewSpec)>[];
-    final byCat = <String?, List<Title>>{};
-    for (final t in inTab) {
-      (byCat[st.categoryIdOf(t)] ??= []).add(t);
+    final all = tab == allTab;
+    final inTab = all ? st.titles.toList() : st.inTab(tab).toList();
+    // Sections, in order: (status heading?, category, titles, view, status).
+    final sections = <_Section>[];
+    for (final status in all ? S.all : [tab]) {
+      final cats = st.categoriesOf(status);
+      final mine = inTab.where((t) => t.status == status).toList();
+      final byCat = <String?, List<Title>>{};
+      for (final t in mine) {
+        (byCat[st.categoryIdOf(t)] ??= []).add(t);
+      }
+      final statusKey = 'status:$status';
+      final statusHidden = all && cfg.collapsed.contains(statusKey);
+      if (all) sections.add(_Section.heading(status, mine.where(spec.matches).length));
+      if (statusHidden) continue;
+      for (final c in cats) {
+        final own = hasOwnView(c) ? (viewFor('cat:${c.id}')..text = Nav.I.search) : spec;
+        sections.add(_Section(status, c, own.apply(byCat[c.id] ?? const []), own, showHeader: true));
+      }
+      final loose = byCat[null] ?? const <Title>[];
+      if (loose.isNotEmpty || cats.isEmpty) sections.add(_Section(status, null, spec.apply(loose), spec, showHeader: cats.isNotEmpty));
     }
-    for (final c in cats) {
-      final own = hasOwnView(c) ? (viewFor('cat:${c.id}')..text = Nav.I.search) : spec;
-      sections.add((c, own.apply(byCat[c.id] ?? const []), own));
-    }
-    final loose = byCat[null] ?? const <Title>[];
-    if (loose.isNotEmpty || cats.isEmpty) sections.add((null, spec.apply(loose), spec));
-    final visible = <String>[
+    bool open(_Section s) => s.category == null || !cfg.collapsed.contains(s.category!.id);
+    Nav.I.visible = [
       for (final s in sections)
-        if (s.$1 == null || !cfg.collapsed.contains(s.$1!.id)) ...s.$2.map((t) => t.id),
+        if (!s.isHeading && open(s)) ...s.titles.map((t) => t.id),
     ];
-    Nav.I.visible = visible;
-    final shownCount = sections.fold<int>(0, (n, s) => n + s.$2.length);
+    final shownCount = sections.where((s) => !s.isHeading).fold<int>(0, (n, s) => n + s.titles.length);
+    final list = cfg.display == 'list';
+
+    Widget content = Scrollbar(
+      controller: scroll,
+      child: CustomScrollView(
+        controller: scroll,
+        physics: ctrlDown ? const NeverScrollableScrollPhysics() : null,
+        slivers: [
+          for (final s in sections)
+            if (s.isHeading)
+              SliverToBoxAdapter(child: _statusHeading(s.status, s.count))
+            else ...[
+              if (s.showHeader) SliverToBoxAdapter(child: _sectionHeader(s.category, s.titles.length, s.view, s.status)),
+              if (open(s))
+                if (s.titles.isEmpty)
+                  SliverToBoxAdapter(child: _dropHere(s.category, s.status))
+                else ...[
+                  TitleGrid(titles: s.titles, custom: s.view.sort == 'custom', category: s.category?.id, status: s.status),
+                  SliverToBoxAdapter(child: DropZone(status: s.status, category: s.category?.id)),
+                ],
+            ],
+          const SliverToBoxAdapter(child: SizedBox(height: 40)),
+        ],
+      ),
+    );
+    if (list) content = Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1240), child: content));
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       _tabs(),
       _toolbar(spec, inTab, shownCount),
-      ActiveFilters(spec: spec, onChanged: (v) => saveView(tabKey, v)),
+      TypeBar(spec: spec, pool: inTab, onChanged: (v) => saveView(tabKey, v)),
+      ActiveFilters(spec: spec, hideMedia: true, onChanged: (v) => saveView(tabKey, v)),
       if (Nav.I.ticked.isNotEmpty) TickBar(ids: Nav.I.ticked.toList()),
       Expanded(
         child: inTab.isEmpty
@@ -196,27 +342,43 @@ class _LibraryPageState extends State<LibraryPage> {
                     zoomCovers(e.scrollDelta.dy > 0 ? -1 : 1);
                   }
                 },
-                child: Scrollbar(
-                  controller: scroll,
-                  child: CustomScrollView(
-                    controller: scroll,
-                    physics: ctrlDown ? const NeverScrollableScrollPhysics() : null,
-                    slivers: [
-                      for (final s in sections) ...[
-                        if (cats.isNotEmpty) SliverToBoxAdapter(child: _sectionHeader(s.$1, s.$2.length, s.$3)),
-                        if (s.$1 == null || !cfg.collapsed.contains(s.$1!.id))
-                          if (s.$2.isEmpty)
-                            SliverToBoxAdapter(child: _dropHere(s.$1))
-                          else
-                            TitleGrid(titles: s.$2, custom: s.$3.sort == 'custom', category: s.$1?.id),
-                      ],
-                      const SliverToBoxAdapter(child: SizedBox(height: 40)),
-                    ],
-                  ),
-                ),
+                child: content,
               ),
       ),
     ]);
+  }
+
+  /// In the All tab: one heading per status, above its categories.
+  Widget _statusHeading(String status, int count) {
+    final key = 'status:$status';
+    final hidden = cfg.collapsed.contains(key);
+    return DragTarget<String>(
+      onWillAcceptWithDetails: (d) => st.title(d.data) != null && st.title(d.data)!.status != status,
+      onAcceptWithDetails: (d) => moveTo(d.data, status, st.defaultCategory(status), null, const []),
+      builder: (context, cand, _) => Container(
+        margin: const EdgeInsets.fromLTRB(12, 18, 12, 2),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: cand.isNotEmpty ? lk.tint(tk.panel, 0.2) : tk.panel,
+          borderRadius: BorderRadius.circular(lk.rControl),
+          border: Border(left: BorderSide(color: lk.acc, width: 3)),
+        ),
+        child: Row(children: [
+          IconBtn(hidden ? Icons.chevron_right : Icons.expand_more, tooltip: hidden ? 'Show' : 'Hide', onTap: () {
+            if (!cfg.collapsed.remove(key)) cfg.collapsed.add(key);
+            cfg.save();
+          }),
+          const SizedBox(width: 6),
+          Icon(mediaIconForTab(status), size: 18 * sc, color: lk.acc),
+          const SizedBox(width: 8),
+          Text(S.tabName(status), style: ts(size: 17, w: FontWeight.w700)),
+          const SizedBox(width: 8),
+          Text('$count', style: ts(c: tk.faint, tab: true)),
+          const Spacer(),
+          Btn.ghost('Open the tab', dense: true, onTap: () => Nav.I.openTab(status)),
+        ]),
+      ),
+    );
   }
 
   Widget _tabs() {
@@ -226,7 +388,7 @@ class _LibraryPageState extends State<LibraryPage> {
       child: LayoutBuilder(
         builder: (context, box) {
           final narrow = box.maxWidth < 640;
-          return Row(children: [for (final s in S.all) Flexible(child: _tab(s, narrow: narrow))]);
+          return Row(children: [for (final s in [allTab, ...S.all]) Flexible(child: _tab(s, narrow: narrow))]);
         },
       ),
     );
@@ -234,7 +396,7 @@ class _LibraryPageState extends State<LibraryPage> {
 
   Widget _tab(String s, {bool narrow = false}) {
     final on = s == tab;
-    final n = st.inTab(s).length;
+    final n = s == allTab ? st.titles.length : st.inTab(s).length;
     return Hoverable(
       builder: (h) => GestureDetector(
         onTap: () => Nav.I.openTab(s),
@@ -244,7 +406,7 @@ class _LibraryPageState extends State<LibraryPage> {
             padding: EdgeInsets.fromLTRB(narrow ? 8 : 14, 8, narrow ? 8 : 14, 9),
             decoration: BoxDecoration(border: Border(bottom: BorderSide(color: on ? lk.acc : Colors.transparent, width: 2))),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Flexible(child: Text(S.tabName(s), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 14, w: on ? FontWeight.w700 : FontWeight.w500, c: on ? tk.text : (h ? tk.text : tk.sec)))),
+              Flexible(child: Text(tabLabel(s), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 14, w: on ? FontWeight.w700 : FontWeight.w500, c: on ? tk.text : (h ? tk.text : tk.sec)))),
               if (!narrow) ...[
                 const SizedBox(width: 6),
                 Container(
@@ -273,7 +435,7 @@ class _LibraryPageState extends State<LibraryPage> {
             child: Field(
               controller: search,
               focusNode: Nav.I.searchFocus,
-              hint: 'Search ${S.tabName(tab)}  ( / )',
+              hint: 'Search ${tabLabel(tab)}  ( / )',
               icon: Icons.search,
               onChanged: (s) {
                 Nav.I.search = s;
@@ -315,17 +477,17 @@ class _LibraryPageState extends State<LibraryPage> {
             spec.hasFilters || Nav.I.search.isNotEmpty ? '$shown of ${inTab.length} shown' : '${inTab.length} titles',
             style: ts(c: tk.faint, tab: true),
           ),
-          Builder(builder: (bctx) => Btn.ghost('Categories', icon: Icons.folder_outlined, onTap: () => showCategoriesDialog(bctx, tab))),
-          Btn.primary('Add title', icon: Icons.add, tooltip: 'Add a title (N)', onTap: () => showAddDialog(context, status: tab)),
+          Builder(builder: (bctx) => Btn.ghost('Categories', icon: Icons.folder_outlined, onTap: () => showCategoriesDialog(bctx, tab == allTab ? S.progress : tab))),
+          Btn.primary('Add title', icon: Icons.add, tooltip: 'Add a title (N)', onTap: () => showAddDialog(context, status: tab == allTab ? S.planned : tab)),
         ],
       ),
     );
   }
 
-  Widget _sectionHeader(MediaCategory? c, int count, ViewSpec v) {
+  Widget _sectionHeader(MediaCategory? c, int count, ViewSpec v, String status) {
     final collapsed = c != null && cfg.collapsed.contains(c.id);
     final header = Padding(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+      padding: EdgeInsets.fromLTRB(tab == allTab ? 28 : 12, 12, 12, 6),
       child: Row(children: [
         IconBtn(collapsed ? Icons.chevron_right : Icons.expand_more, tooltip: collapsed ? 'Show' : 'Hide', onTap: c == null
             ? null
@@ -350,11 +512,8 @@ class _LibraryPageState extends State<LibraryPage> {
       ]),
     );
     return DragTarget<String>(
-      onWillAcceptWithDetails: (d) => st.title(d.data)?.status == tab,
-      onAcceptWithDetails: (d) {
-        final t = st.title(d.data);
-        if (t != null) st.moveTitle(t, category: c?.id);
-      },
+      onWillAcceptWithDetails: (d) => st.title(d.data) != null,
+      onAcceptWithDetails: (d) => moveTo(d.data, status, c?.id, null, const []),
       builder: (context, cand, _) => Container(
         color: cand.isNotEmpty ? lk.tint(tk.ground, 0.12) : null,
         child: header,
@@ -362,14 +521,23 @@ class _LibraryPageState extends State<LibraryPage> {
     );
   }
 
-  Widget _dropHere(MediaCategory? c) => Padding(
-        padding: const EdgeInsets.fromLTRB(46, 2, 16, 10),
-        child: Text(Nav.I.search.isNotEmpty || viewFor(tabKey).hasFilters ? 'Nothing here matches.' : 'Empty. Drag titles onto the heading to put them here.',
-            style: ts(c: tk.faint, size: 12)),
+  Widget _dropHere(MediaCategory? c, String status) => DragTarget<String>(
+        onWillAcceptWithDetails: (d) => st.title(d.data) != null,
+        onAcceptWithDetails: (d) => moveTo(d.data, status, c?.id, null, const []),
+        builder: (context, cand, _) => Container(
+          margin: EdgeInsets.fromLTRB(tab == allTab ? 60 : 46, 2, 16, 10),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+          decoration: BoxDecoration(
+            color: cand.isNotEmpty ? lk.tint(tk.panel, 0.2) : null,
+            borderRadius: BorderRadius.circular(lk.rControl),
+            border: Border.all(color: cand.isNotEmpty ? lk.acc : tk.line),
+          ),
+          child: Text(Nav.I.search.isNotEmpty || viewFor(tabKey).hasFilters ? 'Nothing here matches.' : 'Empty. Drag titles here.', style: ts(c: tk.faint, size: 12)),
+        ),
       );
 
   Future<void> _categoryMenu(BuildContext anchor, MediaCategory c) async {
-    final cats = st.categoriesOf(tab);
+    final cats = st.categoriesOf(c.tab);
     final i = cats.indexWhere((x) => x.id == c.id);
     final r = await menuAt(anchor, [
       ('Rename…', Icons.edit_outlined, 'rename'),
@@ -405,13 +573,14 @@ class _LibraryPageState extends State<LibraryPage> {
   Widget _empty() => EmptyState(
         icon: mediaIconForTab(tab),
         text: switch (tab) {
+          allTab => 'Your library is empty. Add titles you want to watch, read or play.',
           S.progress => 'Nothing in progress. Start something from Planned, or add a title.',
           S.planned => 'Nothing planned yet. Add titles you want to watch, read or play.',
           S.hold => 'Nothing on hold.',
           S.completed => 'Nothing finished yet.',
           _ => 'Nothing dropped.',
         },
-        action: Btn.primary('Add title', icon: Icons.add, onTap: () => showAddDialog(context, status: tab)),
+        action: Btn.primary('Add title', icon: Icons.add, onTap: () => showAddDialog(context, status: tab == allTab ? S.planned : tab)),
       );
 }
 
@@ -584,7 +753,10 @@ class TickBar extends StatelessWidget {
 
 /// Titles as a grid of covers (or a list), as a sliver.
 class TitleGrid extends StatelessWidget {
-  const TitleGrid({super.key, required this.titles, this.custom = false, this.category, this.ranks, this.onReorder});
+  const TitleGrid({super.key, required this.titles, this.custom = false, this.category, this.status, this.ranks, this.onReorder});
+
+  /// The status these titles are in (dropping one from another status moves it here).
+  final String? status;
   final List<Title> titles;
 
   /// Sorted by your own order, so dragging reorders.
@@ -613,7 +785,7 @@ class TitleGrid extends StatelessWidget {
     }
     final w = cfg.coverWidth;
     final compact = display == 'compact';
-    final textH = compact ? 0.0 : 18 * sc * 2 + 22 * sc;
+    final textH = compact ? 0.0 : 18 * sc * 2 + 38 * sc;
     return SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: 12),
       sliver: SliverGrid.builder(
@@ -664,7 +836,7 @@ class TitleTile extends StatelessWidget {
     } else if (Nav.I.ticked.isNotEmpty) {
       Nav.I.tick(t.id);
     } else {
-      Nav.I.openTitle(Nav.I.title == t.id ? null : t.id);
+      Nav.I.openTitle(t.id);
     }
   }
 
@@ -677,7 +849,6 @@ class TitleTile extends StatelessWidget {
     final interactive = Builder(
       builder: (ctx) => GestureDetector(
         onTap: _tap,
-        onDoubleTap: () => Nav.I.openTitle(t.id, wide: true),
         onSecondaryTap: () => titleMenu(ctx, t),
         child: MouseRegion(cursor: SystemMouseCursors.click, child: body),
       ),
@@ -713,9 +884,11 @@ class TitleTile extends StatelessWidget {
     final x = st.title(id);
     if (x == null) return false;
     if (grid.onReorder != null) return grid.custom;
-    return x.status == t.status && (grid.custom || st.categoryIdOf(x) != grid.category);
+    return grid.custom || x.status != t.status || st.categoryIdOf(x) != grid.category;
   }
 
+  /// Dropped on this title: the dragged one goes just before it (in its
+  /// category, and its status in the All tab).
   void _drop(String id) {
     final x = st.title(id);
     if (x == null) return;
@@ -723,10 +896,7 @@ class TitleTile extends StatelessWidget {
       grid.onReorder!(x, t);
       return;
     }
-    st.batch(() {
-      if (st.categoryIdOf(x) != grid.category) st.moveTitle(x, category: grid.category);
-      if (grid.custom) st.reorder(st.title(id)!, t, grid.titles);
-    });
+    moveTo(id, grid.status ?? t.status, grid.category, t, grid.titles, custom: grid.custom);
   }
 
   Widget _card(bool open, bool ticked, int? rank) {
@@ -767,6 +937,7 @@ class TitleTile extends StatelessWidget {
       const SizedBox(height: 6),
       Text(t.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: ts(size: 13, w: FontWeight.w600)),
       Text(_sub(), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 11.5, c: tk.faint)),
+      Text(_time(), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 11.5, c: tk.sec)),
     ]);
   }
 
@@ -776,9 +947,17 @@ class TitleTile extends StatelessWidget {
         if (t.status == S.progress || t.status == S.hold) t.progressText(),
       ].where((x) => x.isNotEmpty).join(' · ');
 
+  /// How long it takes, or (started) how long is left.
+  String _time() {
+    if ((t.status == S.progress || t.status == S.hold) && t.leftMinutes != null && t.progress > 0) {
+      return t.timeIsEstimate ? 'about ${roughText(t.leftMinutes!)} left' : '${minutesText(t.leftMinutes!)} left';
+    }
+    return t.lengthLabel();
+  }
+
   Widget _row(bool open, bool ticked, int? rank) {
     return Container(
-      height: 64 * sc,
+      height: 84 * sc,
       margin: const EdgeInsets.only(bottom: 2),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
@@ -797,10 +976,11 @@ class TitleTile extends StatelessWidget {
           ]),
         ),
         SizedBox(width: 90, child: Text(S.label(t.status, t.mt), style: ts(c: tk.sec, size: 12))),
+        SizedBox(width: 170, child: Text(_time(), maxLines: 2, overflow: TextOverflow.ellipsis, style: ts(c: tk.sec, size: 12))),
         SizedBox(
           width: 140,
           child: Row(children: [
-            Expanded(child: Text(t.progressText(), style: ts(c: tk.sec, size: 12, tab: true), overflow: TextOverflow.ellipsis)),
+            Expanded(child: Text(t.status == S.planned && t.progress == 0 ? '' : t.progressText(), style: ts(c: tk.sec, size: 12, tab: true), overflow: TextOverflow.ellipsis)),
             if (t.fraction != null && t.progress > 0 && !t.mt.isMovie) SizedBox(width: 50, child: Progress(value: t.fraction, height: 4)),
           ]),
         ),
@@ -830,23 +1010,24 @@ Future<void> showRandomPick(BuildContext context, List<Title> pool) async {
         final t = pick!;
         return AppDialog(
           title: 'Random pick',
-          width: 520,
-          body: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          width: 560,
+          body: SizedBox(height: 250, child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             SizedBox(width: 160, height: 240, child: TitleCover(t, progressLine: false)),
             const SizedBox(width: 16),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(t.name, style: ts(size: 18, w: FontWeight.w700)),
                 const SizedBox(height: 4),
-                Text([t.mt.name, if (t.year != null) '${t.year}', if (t.totalMinutes != null && t.mt.isMovie) '${t.totalMinutes} min', if (t.total != null && !t.mt.isMovie) '${t.total} ${t.mt.units}'].join(' · '),
-                    style: ts(c: tk.sec)),
+                Text([t.mt.name, if (t.year != null) '${t.year}'].join(' · '), style: ts(c: tk.sec)),
                 const SizedBox(height: 8),
-                Text(t.description, maxLines: 8, overflow: TextOverflow.ellipsis, style: ts(c: tk.sec, size: 12.5)),
+                Text(t.lengthLabel(), style: ts(c: tk.sec, size: 12.5)),
+                const SizedBox(height: 6),
+                Text(t.description, maxLines: 7, overflow: TextOverflow.ellipsis, style: ts(c: tk.sec, size: 12.5)),
                 const SizedBox(height: 8),
                 Text('From ${pool.length} shown', style: ts(c: tk.faint, size: 12)),
               ]),
             ),
-          ]),
+          ])),
           actions: [
             Btn('Pick again', icon: Icons.casino_outlined, onTap: () => set(() => pick = randomPick(pool, avoid: t.id))),
             Btn('Open', onTap: () {

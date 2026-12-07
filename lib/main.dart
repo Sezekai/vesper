@@ -26,6 +26,7 @@ import 'ui/add_dialog.dart';
 import 'ui/app.dart';
 import 'ui/app_icon.dart';
 import 'ui/import_page.dart';
+import 'ui/library_page.dart' show allTab, moveTo, showRandomPick;
 import 'ui/look.dart';
 import 'ui/settings_page.dart';
 import 'ui/upcoming_page.dart';
@@ -95,7 +96,7 @@ Future<void> main(List<String> args) async {
     final font = double.tryParse(Platform.environment['VESPER_SHOT_FONT'] ?? '');
     if (font != null) Look.I.cur.fontSize = font;
   }
-  Nav.I.tab = S.all.contains(Settings.I.lastTab) ? Settings.I.lastTab : S.progress;
+  Nav.I.tab = S.all.contains(Settings.I.lastTab) || Settings.I.lastTab == allTab ? Settings.I.lastTab : S.progress;
 
   if (isDesktop) {
     await windowManager.ensureInitialized();
@@ -286,10 +287,21 @@ Future<void> _runSelftest() async {
     check(again.startsWith('0 new'), 'restoring the same backup adds nothing ($again)');
 
     // Every screen, with screenshots.
+    nav.openTab(allTab);
+    await _screenshot('all');
+    // Dragging into another status and category, at a place: Arrival goes before Dune in In Progress / Now.
+    final arrival = s.titles.firstWhere((t) => t.name == 'Arrival');
+    final duneT = s.titles.firstWhere((t) => t.name == 'Dune');
+    final now = s.categoriesOf(S.progress).first;
+    final shownNow = ViewSpec().apply(s.inTab(S.progress).where((t) => s.categoryIdOf(t) == now.id));
+    moveTo(arrival.id, S.progress, now.id, duneT, shownNow, custom: true);
+    final after = ViewSpec().apply(s.inTab(S.progress).where((t) => s.categoryIdOf(t) == now.id)).map((t) => t.name).toList();
+    check(after.indexOf('Arrival') == after.indexOf('Dune') - 1 && s.title(arrival.id)!.start != null, 'dragging moves a title to another status and category, just before the one dropped on (${after.join(', ')})');
+    s.undo();
     nav.openTab(S.progress);
     await _screenshot('library');
     nav.openTitle(fr.id);
-    await _screenshot('title-panel');
+    await _screenshot('title-popup');
     nav.openTitle(fr.id, wide: true);
     await _screenshot('title-wide');
     nav.closeTitle();
@@ -336,6 +348,9 @@ Future<void> _runSelftest() async {
       navKey.currentState?.pop();
       unawaited(showBulkAdd(ctx));
       await _screenshot('bulk-add');
+      navKey.currentState?.pop();
+      unawaited(showRandomPick(ctx, s.inTab(S.planned).toList()));
+      await _screenshot('random');
       navKey.currentState?.pop();
     }
     nav.toggle('keys');

@@ -216,7 +216,7 @@ class Nav extends ChangeNotifier {
   void changed() => notifyListeners();
 
   String get screenName => switch (page) {
-        PageId.library => S.tabName(tab),
+        PageId.library => tab == allTab ? 'All' : S.tabName(tab),
         PageId.lists => list == null ? 'Lists' : (Store.I.list(list)?.name ?? 'Lists'),
         PageId.upcoming => 'Upcoming',
         PageId.history => 'History',
@@ -386,13 +386,15 @@ class _ShellState extends State<Shell> {
         nav.openSettings(nav.settingsPart);
       case LogicalKeyboardKey.keyN:
       case LogicalKeyboardKey.keyA:
-        showAddDialog(context, status: nav.page == PageId.library ? nav.tab : S.planned);
+        showAddDialog(context, status: nav.page == PageId.library && nav.tab != allTab ? nav.tab : S.planned);
       case LogicalKeyboardKey.digit1:
       case LogicalKeyboardKey.digit2:
       case LogicalKeyboardKey.digit3:
       case LogicalKeyboardKey.digit4:
       case LogicalKeyboardKey.digit5:
-        nav.openTab(S.all[[LogicalKeyboardKey.digit1, LogicalKeyboardKey.digit2, LogicalKeyboardKey.digit3, LogicalKeyboardKey.digit4, LogicalKeyboardKey.digit5].indexOf(k)]);
+      case LogicalKeyboardKey.digit6:
+        final digits = [LogicalKeyboardKey.digit1, LogicalKeyboardKey.digit2, LogicalKeyboardKey.digit3, LogicalKeyboardKey.digit4, LogicalKeyboardKey.digit5, LogicalKeyboardKey.digit6];
+        nav.openTab([allTab, ...S.all][digits.indexOf(k)]);
       case LogicalKeyboardKey.arrowRight:
       case LogicalKeyboardKey.pageDown:
         nav.step(1);
@@ -451,27 +453,29 @@ class _ShellState extends State<Shell> {
           if (e.buttons & kForwardMouseButton != 0) Nav.I.forward();
         },
         child: ListenableBuilder(
-          listenable: Nav.I,
+          listenable: Listenable.merge([Nav.I, Look.I]),
           builder: (context, _) {
             final nav = Nav.I;
+            final showTitle = nav.title != null && Store.I.title(nav.title) != null && nav.page != PageId.settings;
             return Scaffold(
               backgroundColor: tk.ground,
               body: Stack(
                 children: [
                   Column(
                     children: [
-                      if (!nav.fullScreen) const TitleBar(),
+                      if (!nav.fullScreen) TitleBar(),
                       Expanded(
                         child: Row(
                           children: [
-                            if (!nav.railHidden && !nav.panelsHidden) ...[const Rail(), Container(width: 1, color: tk.line)],
+                            if (!nav.railHidden && !nav.panelsHidden) ...[Rail(), Container(width: 1, color: tk.line)],
                             Expanded(child: _content(nav)),
                           ],
                         ),
                       ),
-                      if (!nav.panelsHidden) const StatusBar(),
+                      if (!nav.panelsHidden) StatusBar(),
                     ],
                   ),
+                  if (showTitle) Positioned.fill(child: TitlePopup(id: nav.title!)),
                   if (nav.logOpen) const Positioned(left: 0, right: 0, bottom: 36, child: LogDrawer()),
                   const ToastLayer(),
                 ],
@@ -485,27 +489,91 @@ class _ShellState extends State<Shell> {
 
   Widget _content(Nav nav) {
     final page = switch (nav.page) {
-      PageId.library => const LibraryPage(),
-      PageId.lists => const ListsPage(),
-      PageId.upcoming => const UpcomingPage(),
-      PageId.history => const HistoryPage(),
-      PageId.trash => const TrashPage(),
-      PageId.settings => const SettingsPage(),
+      PageId.library => LibraryPage(),
+      PageId.lists => ListsPage(),
+      PageId.upcoming => UpcomingPage(),
+      PageId.history => HistoryPage(),
+      PageId.trash => TrashPage(),
+      PageId.settings => SettingsPage(),
     };
-    final showPanel = nav.title != null && Store.I.title(nav.title) != null && nav.page != PageId.settings;
-    if (!showPanel) return page;
-    if (nav.wide) return TitlePanel(id: nav.title!, wide: true);
-    return Row(children: [
-      Expanded(child: page),
-      Splitter(
-        onDrag: (dx) {
-          Settings.I.detailWidth = (Settings.I.detailWidth - dx).clamp(380, 900);
-          Nav.I.changed();
-        },
-        onEnd: () => Settings.I.save(),
-      ),
-      SizedBox(width: Settings.I.detailWidth, child: TitlePanel(id: nav.title!)),
-    ]);
+    return page;
+  }
+}
+
+/// A title, in a window over the screen. Drag its edges to resize it (the
+/// size is kept); click outside or press Esc to close it.
+class TitlePopup extends StatefulWidget {
+  const TitlePopup({super.key, required this.id});
+  final String id;
+  @override
+  State<TitlePopup> createState() => _TitlePopupState();
+}
+
+class _TitlePopupState extends State<TitlePopup> {
+  double get w => Settings.I.popupW;
+  double get h => Settings.I.popupH;
+
+  Widget _edge({required MouseCursor cursor, required void Function(Offset d) onDrag, double? width, double? height}) => MouseRegion(
+        cursor: cursor,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onPanUpdate: (d) => onDrag(d.delta),
+          onPanEnd: (_) => Settings.I.save(),
+          child: SizedBox(width: width, height: height),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, box) {
+      final maxW = box.maxWidth - 24, maxH = box.maxHeight - 24;
+      final full = Nav.I.wide;
+      final pw = full ? maxW : w.clamp(560.0, maxW);
+      final ph = full ? maxH : h.clamp(420.0, maxH);
+      void resize(double dx, double dy) {
+        setState(() {
+          Settings.I.popupW = (pw + dx * 2).clamp(560.0, maxW);
+          Settings.I.popupH = (ph + dy * 2).clamp(420.0, maxH);
+        });
+      }
+
+      return Stack(children: [
+        Positioned.fill(
+          child: GestureDetector(
+            onTap: Nav.I.closeTitle,
+            child: Container(color: Colors.black.withValues(alpha: 0.55)),
+          ),
+        ),
+        Center(
+          child: SizedBox(
+            width: pw,
+            height: ph,
+            child: Stack(children: [
+              Positioned.fill(
+                child: Container(
+                  clipBehavior: Clip.antiAlias,
+                  decoration: BoxDecoration(
+                    color: tk.panel,
+                    borderRadius: BorderRadius.circular(lk.rPanel),
+                    border: Border.all(color: tk.line2),
+                    boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 30, offset: Offset(0, 10))],
+                  ),
+                  child: TitlePanel(id: widget.id, wide: pw >= 920),
+                ),
+              ),
+              if (!full) ...[
+                Positioned(right: 0, top: 12, bottom: 12, child: _edge(cursor: SystemMouseCursors.resizeLeftRight, width: 6, onDrag: (d) => resize(d.dx, 0))),
+                Positioned(left: 0, top: 12, bottom: 12, child: _edge(cursor: SystemMouseCursors.resizeLeftRight, width: 6, onDrag: (d) => resize(-d.dx, 0))),
+                Positioned(bottom: 0, left: 12, right: 12, child: _edge(cursor: SystemMouseCursors.resizeUpDown, height: 6, onDrag: (d) => resize(0, d.dy))),
+                Positioned(top: 0, left: 12, right: 12, child: _edge(cursor: SystemMouseCursors.resizeUpDown, height: 6, onDrag: (d) => resize(0, -d.dy))),
+                Positioned(right: 0, bottom: 0, child: _edge(cursor: SystemMouseCursors.resizeDownRight, width: 16, height: 16, onDrag: (d) => resize(d.dx, d.dy))),
+                Positioned(left: 0, bottom: 0, child: _edge(cursor: SystemMouseCursors.resizeDownLeft, width: 16, height: 16, onDrag: (d) => resize(-d.dx, d.dy))),
+              ],
+            ]),
+          ),
+        ),
+      ]);
+    });
   }
 }
 
@@ -860,7 +928,7 @@ const keyGroups = <(String, List<(String, String)>)>[
       ('/', 'Search'),
       ('Ctrl+F', 'Search'),
       ('Ctrl+Z', 'Undo the last change'),
-      ('1 2 3 4 5', 'In Progress, Planned, On Hold, Completed, Dropped'),
+      ('1 to 6', 'All, In Progress, Planned, On Hold, Completed, Dropped'),
       ('R', 'Random pick from what\'s shown'),
       ('F, F11', 'Full screen'),
       ('H', 'Hide panels'),
@@ -875,12 +943,12 @@ const keyGroups = <(String, List<(String, String)>)>[
   (
     'Library and lists',
     [
-      ('Click', 'Open a title'),
+      ('Click', 'Open a title (in a window: drag its edges to resize, click outside to close)'),
       ('Ctrl+click', 'Tick'),
       ('Shift+click', 'Tick a range'),
       ('Ctrl+A', 'Tick everything shown'),
       ('Right-click', 'Quick actions'),
-      ('Drag', 'Reorder (in Your order), or drop on a category'),
+      ('Drag', 'Move a title into any category, at the exact place you drop it'),
       ('+ −', 'Cover size'),
       ('Ctrl+wheel', 'Cover size'),
     ],
@@ -892,7 +960,7 @@ const keyGroups = <(String, List<(String, String)>)>[
       ('PgUp PgDn', 'Previous / next title'),
       ('Home End', 'First / last title'),
       ('+ −', 'One more / one less episode, chapter…'),
-      ('Enter', 'Full page / side panel'),
+      ('Enter', 'Fill the window / back to its own size'),
       ('Delete', 'Move to the trash'),
     ],
   ),

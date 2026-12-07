@@ -16,7 +16,7 @@ const sortNames = <String, String>{
   'rating': 'Your rating',
   'score': 'Public rating',
   'length': 'Length',
-  'runtime': 'Running time',
+  'runtime': 'Time to finish',
   'progress': 'Progress %',
   'remaining': 'Left to go',
   'times': 'Times watched / read',
@@ -247,7 +247,7 @@ class ViewSpec {
     if (!releaseStatus.matches([t.releaseStatus ?? ''], any: true)) return false;
     if (!country.matches([t.country ?? ''], any: true)) return false;
     if (!year.ok(t.year)) return false;
-    if (!minutes.ok(t.totalMinutes)) return false;
+    if (!minutes.ok(t.estMinutes)) return false;
     if (!count.ok(t.total)) return false;
     if (!rating.ok(t.rating)) return false;
     if (!score.ok(t.score)) return false;
@@ -291,7 +291,7 @@ void sortTitles(List<Title> l, String sort, bool desc, {Map<String, int>? custom
         'rating' => t.rating,
         'score' => t.score,
         'length' => t.mt.isMovie ? t.runtime : t.total,
-        'runtime' => t.totalMinutes,
+        'runtime' => t.estMinutes,
         'progress' => t.fraction,
         'remaining' => t.remaining,
         'times' => t.timesDone,

@@ -300,6 +300,50 @@ class Title extends Rec {
   int? get addedAt => i('created');
   int? get statusAt => i('statusAt');
 
+  /// Minutes to get through all of it: a film's runtime, a show's episodes,
+  /// a game's hours to finish, or an estimate for reading (a page about 1½
+  /// minutes, a manga chapter 5, a novel chapter 12, a comic issue 10, a light
+  /// novel volume about 5 hours).
+  int? get estMinutes {
+    final t = total;
+    return switch (media) {
+      'movie' => runtime,
+      'tv' || 'anime' => totalMinutes,
+      'game' => t == null ? null : t * 60,
+      'book' => t == null ? null : (t * 1.5).round(),
+      'manga' => t == null ? null : t * 5,
+      'webnovel' => t == null ? null : t * 12,
+      'lightnovel' => t != null ? t * 12 : (volumes == null ? null : volumes! * 300),
+      'comic' => t == null ? null : t * 10,
+      _ => null,
+    };
+  }
+
+  /// Minutes still to go, from your progress.
+  int? get leftMinutes {
+    final e = estMinutes;
+    if (e == null) return null;
+    if (status == S.completed) return 0;
+    if (mt.isMovie) return e;
+    final t = total;
+    if (t == null || t <= 0) return e;
+    return (e * (t - progress).clamp(0, t) / t).round();
+  }
+
+  /// Whether the time is a guess (reading) rather than a known runtime.
+  bool get timeIsEstimate => !(media == 'movie' || media == 'tv' || media == 'anime');
+
+  /// "2 h 5 min", "10 episodes · 8 h", "617 pages · about 15 h".
+  String lengthLabel() {
+    final e = estMinutes;
+    final t = total;
+    final time = e == null ? '' : (timeIsEstimate ? 'about ${roughText(e)}' : minutesText(e));
+    if (mt.isMovie) return time;
+    if (media == 'game') return e == null ? '' : 'about ${roughText(e)} to finish';
+    final count = t != null ? '$t ${t == 1 ? mt.unit : mt.units}' : (media == 'lightnovel' && volumes != null ? '$volumes volumes' : '');
+    return [count, time].where((x) => x.isNotEmpty).join(' · ');
+  }
+
   /// 0–1, when there's a total.
   double? get fraction {
     if (mt.isMovie) return status == S.completed ? 1 : 0;
@@ -387,3 +431,14 @@ Rec makeRec(String type, String id, [Map<String, Object?>? f, Map<String, String
       T.preset => Preset(id, f, clk),
       _ => Rec(type, id, f, clk),
     };
+
+/// An estimate, rounded: 47 → "45 min", 288 → "5 h".
+String roughText(int m) => m < 60 ? '${((m / 5).round() * 5).clamp(5, 55)} min' : '${(m / 60).round()} h';
+
+/// 45 → "45 min", 125 → "2 h 5 min", 1500 → "25 h".
+String minutesText(int m) {
+  if (m < 60) return '$m min';
+  final h = m ~/ 60, r = m % 60;
+  if (h >= 10 || r == 0) return '${(m / 60).round()} h';
+  return '$h h $r min';
+}

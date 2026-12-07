@@ -56,6 +56,10 @@ class Settings extends ChangeNotifier {
   // Window and layout.
   bool railHidden = false;
   double detailWidth = 460;
+
+  /// The title window's size (it's kept between runs).
+  double popupW = 1000;
+  double popupH = 760;
   Map<String, Object?> windowState = {};
 
   /// Upcoming: how many days ahead it looks.
@@ -103,6 +107,8 @@ class Settings extends ChangeNotifier {
       lastAutoBackup = (m['lastAutoBackup'] as num?)?.toInt() ?? 0;
       railHidden = m['railHidden'] as bool? ?? false;
       detailWidth = ((m['detailWidth'] as num?)?.toDouble() ?? detailWidth).clamp(380, 900);
+      popupW = (m['popupW'] as num?)?.toDouble() ?? popupW;
+      popupH = (m['popupH'] as num?)?.toDouble() ?? popupH;
       windowState = (m['window'] as Map?)?.cast<String, Object?>() ?? {};
       upcomingDays = (m['upcomingDays'] as num?)?.toInt() ?? upcomingDays;
       upcomingMode = m['upcomingMode'] as String? ?? upcomingMode;
@@ -137,6 +143,8 @@ class Settings extends ChangeNotifier {
           'lastAutoBackup': lastAutoBackup,
           'railHidden': railHidden,
           'detailWidth': detailWidth,
+          'popupW': popupW,
+          'popupH': popupH,
           'window': windowState,
           'upcomingDays': upcomingDays,
           'upcomingMode': upcomingMode,

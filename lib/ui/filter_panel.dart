@@ -243,7 +243,7 @@ class _FilterDialogState extends State<_FilterDialog> {
               _range('Released', v.year, unit: 'year'),
             ]),
             _group('Length and ratings', [
-              _range('Running time', v.minutes, unit: 'minutes in all (films, and shows\' episodes together)'),
+              _range('Time to finish', v.minutes, unit: 'minutes in all (90 = 1 h 30; reading is estimated)'),
               _range('Episodes, chapters, pages', v.count),
               _range('Your rating', v.rating, unit: 'out of 10'),
               _range('Public rating', v.score, unit: 'out of 100'),
@@ -355,12 +355,15 @@ class PresetsButton extends StatelessWidget {
 
 /// The chips under the toolbar showing which filters are on, each with ×.
 class ActiveFilters extends StatelessWidget {
-  const ActiveFilters({super.key, required this.spec, required this.onChanged});
+  const ActiveFilters({super.key, required this.spec, required this.onChanged, this.hideMedia = false});
   final ViewSpec spec;
+
+  /// The types already show in the type bar.
+  final bool hideMedia;
   final ValueChanged<ViewSpec> onChanged;
   @override
   Widget build(BuildContext context) {
-    if (!spec.hasFilters) return const SizedBox.shrink();
+    if (!spec.hasFilters || (hideMedia && spec.filterCount == 1 && !spec.media.isEmpty)) return const SizedBox.shrink();
     final chips = <Widget>[];
     void tri(TriSet Function(ViewSpec) pick, String Function(String) name) {
       final set = pick(spec);
@@ -381,7 +384,7 @@ class ActiveFilters extends StatelessWidget {
     }
 
     const rs = {'releasing': 'Releasing', 'finished': 'Finished', 'upcoming': 'Not out yet', 'hiatus': 'On hiatus', 'cancelled': 'Cancelled'};
-    tri((v) => v.media, (m) => mediaOf(m).plural);
+    if (!hideMedia) tri((v) => v.media, (m) => mediaOf(m).plural);
     tri((v) => v.status, S.tabName);
     tri((v) => v.genres, (g) => g);
     tri((v) => v.tags, (g) => g);
@@ -402,7 +405,7 @@ class ActiveFilters extends StatelessWidget {
     }
 
     range((v) => v.year, 'Released');
-    range((v) => v.minutes, 'Running time (min)');
+    range((v) => v.minutes, 'Time to finish (min)');
     range((v) => v.count, 'Length');
     range((v) => v.rating, 'Your rating');
     range((v) => v.score, 'Public rating');

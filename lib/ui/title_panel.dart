@@ -166,7 +166,7 @@ class _BodyState extends State<_Body> {
               tooltip: t.favourite ? 'Favourite' : 'Make a favourite', color: t.favourite ? const Color(0xFFFF6B8B) : null, onTap: () => st.update(t, {'favourite': !t.favourite})),
           IconBtn(Icons.edit_outlined, tooltip: 'Edit', onTap: () => showEditDialog(context, t)),
           Builder(builder: (b) => IconBtn(Icons.more_horiz, tooltip: 'More', onTap: () => _more(b))),
-          IconBtn(widget.wide ? Icons.close_fullscreen : Icons.open_in_full, tooltip: widget.wide ? 'Side panel (Enter)' : 'Full page (Enter)', onTap: () => Nav.I.openTitle(t.id, wide: !widget.wide)),
+          IconBtn(Nav.I.wide ? Icons.close_fullscreen : Icons.open_in_full, tooltip: Nav.I.wide ? 'Back to its own size (Enter)' : 'Fill the window (Enter)', onTap: () => Nav.I.openTitle(t.id, wide: !Nav.I.wide)),
           IconBtn(Icons.close, tooltip: 'Close (Esc)', onTap: Nav.I.closeTitle),
         ]),
       );

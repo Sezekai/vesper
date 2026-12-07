@@ -9,6 +9,7 @@ import 'app.dart';
 import 'common.dart';
 import 'cover.dart';
 import 'filter_panel.dart';
+import 'import_page.dart';
 import 'library_page.dart';
 import 'widgets.dart';
 
@@ -216,7 +217,8 @@ class _ListsPageState extends State<ListsPage> {
           if (!custom) Text('Sorted, so dragging is off. Pick "${l.ranked ? 'Rank' : 'List order'}" to reorder.', style: ts(c: tk.faint, size: 12)),
         ]),
       ),
-      ActiveFilters(spec: spec, onChanged: (v) => saveView(key, v)),
+      TypeBar(spec: spec, pool: all, onChanged: (v) => saveView(key, v)),
+      ActiveFilters(spec: spec, hideMedia: true, onChanged: (v) => saveView(key, v)),
       if (Nav.I.ticked.isNotEmpty) TickBar(ids: Nav.I.ticked.toList(), list: l),
       Expanded(
         child: all.isEmpty
@@ -229,7 +231,7 @@ class _ListsPageState extends State<ListsPage> {
                 onPointerSignal: (e) {
                   if (e is PointerScrollEvent && ctrlDown) zoomCovers(e.scrollDelta.dy > 0 ? -1 : 1);
                 },
-                child: CustomScrollView(controller: scroll, slivers: [
+                child: _centred(CustomScrollView(controller: scroll, slivers: [
                   TitleGrid(
                     titles: shown,
                     custom: custom,
@@ -242,19 +244,25 @@ class _ListsPageState extends State<ListsPage> {
                     },
                   ),
                   const SliverToBoxAdapter(child: SizedBox(height: 40)),
-                ]),
+                ])),
               ),
       ),
     ]);
   }
 
+  /// The list view sits in the middle with space either side, like History.
+  Widget _centred(Widget w) => cfg.display == 'list' ? Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1240), child: w)) : w;
+
   Future<void> _addMenu(BuildContext b, MediaList l) async {
     final r = await menuAt(b, [
       ('From your library…', Icons.video_library_outlined, 'library'),
       ('Look up a new title…', Icons.search, 'lookup'),
+      ('From a list of names or a .txt file…', Icons.format_list_numbered, 'text'),
     ]);
     if (r == null || !mounted) return;
-    if (r == 'lookup') {
+    if (r == 'text') {
+      await showBulkAdd(context, listId: l.id);
+    } else if (r == 'lookup') {
       await showAddDialog(context, list: l.id);
     } else {
       await pickFromLibrary(context, l);

@@ -239,7 +239,10 @@ class _ImportDialogState extends State<_ImportDialog> {
 
 // ---------------------------------------------------------------- adding many by name
 
-Future<void> showBulkAdd(BuildContext context, {String status = S.planned}) => showDialog<void>(
+/// Add many titles by name. With [listId], they also go into that list, in
+/// the order written; ones already in the library aren't added again, just
+/// put in the list.
+Future<void> showBulkAdd(BuildContext context, {String status = S.planned, String? listId}) => showDialog<void>(
       context: context,
       barrierColor: Colors.black54,
       builder: (dc) {
@@ -247,7 +250,7 @@ Future<void> showBulkAdd(BuildContext context, {String status = S.planned}) => s
         String? media;
         return StatefulBuilder(
           builder: (dc, set) => AppDialog(
-            title: 'Add many at once',
+            title: listId == null ? 'Add many at once' : 'Add to "${st.list(listId)?.name ?? 'the list'}" from a list of names',
             width: 720,
             body: DropTarget(
               onDragDone: (d) async {
@@ -256,7 +259,10 @@ Future<void> showBulkAdd(BuildContext context, {String status = S.planned}) => s
                 set(() => text.text = b.items.map((i) => i.year == null ? i.name : '${i.name} (${i.year})').join('\n'));
               },
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('One title per line. A year in brackets helps: "Dune (2021)". You can drop a .txt or .csv file here too.', style: ts(c: tk.sec)),
+                Text(listId == null
+                    ? 'One title per line. A year in brackets helps: "Dune (2021)". You can drop a .txt or .csv file here too.'
+                    : 'One title per line, in the order you want them in the list. Titles already in your library are put in the list as they are; the rest are looked up and added. A year in brackets helps: "Dune (2021)". You can drop a .txt file here too.',
+                    style: ts(c: tk.sec)),
                 const SizedBox(height: 8),
                 TextField(
                   controller: text,
@@ -299,7 +305,7 @@ Future<void> showBulkAdd(BuildContext context, {String status = S.planned}) => s
                   i.media = media;
                 }
                 Navigator.pop(dc);
-                matchThenReview(b.items, from: 'your list', status: status);
+                matchThenReview(b.items, from: 'your list', status: status, listId: listId);
               }),
             ],
           ),
@@ -318,10 +324,13 @@ class MatchRow {
   List<Found> others = [];
   String? error;
   bool skip = false;
+
+  /// Already in the library (found by name).
+  Title? local;
 }
 
 /// Matches every item (a background job with progress), then opens the review.
-void matchThenReview(List<ImportItem> items, {required String from, String status = S.planned}) {
+void matchThenReview(List<ImportItem> items, {required String from, String status = S.planned, String? listId}) {
   final rows = [for (final i in items) MatchRow(i)];
   Jobs.I.add(Job('Matching ${items.length} titles from $from', (j) async {
     for (var i = 0; i < rows.length; i++) {
@@ -333,7 +342,7 @@ void matchThenReview(List<ImportItem> items, {required String from, String statu
     j.progress(rows.length, total: rows.length);
     final ctx = navKey.currentContext;
     if (ctx != null && ctx.mounted) {
-      showDialog<void>(context: ctx, barrierColor: Colors.black54, builder: (_) => _Review(rows: rows, from: from, status: status));
+      showDialog<void>(context: ctx, barrierColor: Colors.black54, builder: (_) => _Review(rows: rows, from: from, status: status, listId: listId));
     }
     final good = rows.where((r) => r.match != null && r.confidence >= 0.75).length;
     return 'Matched $good of ${rows.length} titles from $from · check them before adding';
@@ -343,6 +352,15 @@ void matchThenReview(List<ImportItem> items, {required String from, String statu
 Future<void> matchOne(MatchRow r, {String? query}) async {
   final it = r.item;
   r.error = null;
+  r.local = null;
+  if (query == null && it.found == null) {
+    final have = st.findByName(it.name.split(' — ').first, year: it.year, media: it.media);
+    if (have != null) {
+      r.local = have;
+      r.confidence = 1;
+      return;
+    }
+  }
   try {
     if (query == null && it.found != null) {
       r.match = it.found;
@@ -384,7 +402,8 @@ Future<void> matchOne(MatchRow r, {String? query}) async {
 }
 
 class _Review extends StatefulWidget {
-  const _Review({required this.rows, required this.from, required this.status});
+  const _Review({required this.rows, required this.from, required this.status, this.listId});
+  final String? listId;
   final List<MatchRow> rows;
   final String from;
   final String status;
@@ -395,16 +414,18 @@ class _Review extends StatefulWidget {
 class _ReviewState extends State<_Review> {
   late String status = widget.status;
   String? category;
-  String? listId;
+  late String? listId = widget.listId;
   String show = 'all';
 
   @override
   void initState() {
     super.initState();
     category = st.defaultCategory(status);
+    // Already in the library: not added again. Going into a list, they're still put in it.
     for (final r in widget.rows) {
       final f = r.match;
-      if (f != null && st.findBySource(f.source, f.sourceId) != null) r.skip = true;
+      if (f != null && st.findBySource(f.source, f.sourceId) != null) r.local ??= st.findBySource(f.source, f.sourceId);
+      if (r.local != null && widget.listId == null) r.skip = true;
     }
   }
 
@@ -412,15 +433,16 @@ class _ReviewState extends State<_Review> {
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size;
     final rows = widget.rows.where((r) => switch (show) {
-          'check' => r.match == null || r.confidence < 0.75,
-          'sure' => r.match != null && r.confidence >= 0.75,
+          'check' => r.local == null && (r.match == null || r.confidence < 0.75),
+          'sure' => r.local != null || (r.match != null && r.confidence >= 0.75),
           _ => true,
         }).toList();
-    final adding = widget.rows.where((r) => !r.skip && r.match != null).length;
+    final adding = widget.rows.where((r) => !r.skip && r.local == null && r.match != null).length;
+    final listed = widget.rows.where((r) => !r.skip && (r.local != null || r.match != null)).length;
     final cats = st.categoriesOf(status);
     if (category != null && !cats.any((c) => c.id == category)) category = st.defaultCategory(status);
     final ls = st.lists.toList()..sort((a, b) => a.order.compareTo(b.order));
-    final unsure = widget.rows.where((r) => r.match == null || r.confidence < 0.75).length;
+    final unsure = widget.rows.where((r) => r.local == null && (r.match == null || r.confidence < 0.75)).length;
     return Dialog(
       backgroundColor: tk.panel,
       insetPadding: const EdgeInsets.all(24),
@@ -472,7 +494,11 @@ class _ReviewState extends State<_Review> {
                 },
               ),
               const SizedBox(width: 20),
-              Btn.primary(adding == 0 ? 'Add' : 'Add $adding titles', icon: Icons.add, onTap: adding == 0 ? null : _add),
+              Btn.primary(
+                listId != null ? (listed == 0 ? 'Add' : 'Put $listed in the list ($adding new)') : (adding == 0 ? 'Add' : 'Add $adding titles'),
+                icon: Icons.add,
+                onTap: (listId != null ? listed : adding) == 0 ? null : _add,
+              ),
             ]),
           ]),
         ),
@@ -481,10 +507,13 @@ class _ReviewState extends State<_Review> {
   }
 
   Widget _row(MatchRow r, int i) {
+    final local = r.local;
     final f = r.match;
     final conf = r.confidence;
-    final have = f == null ? null : st.findBySource(f.source, f.sourceId);
-    final (label, color) = f == null
+    final have = local ?? (f == null ? null : st.findBySource(f.source, f.sourceId));
+    final (label, color) = local != null
+        ? ('In your library', tk.ok)
+        : f == null
         ? ('Not found', tk.danger)
         : conf >= 0.9
             ? ('Sure', tk.ok)
@@ -511,10 +540,15 @@ class _ReviewState extends State<_Review> {
           ),
           Icon(Icons.arrow_forward, size: 16 * sc, color: tk.faint),
           const SizedBox(width: 10),
-          SizedBox(width: 44, height: 66, child: CoverImage(f?.cover ?? '', media: f?.media ?? '', small: true)),
+          SizedBox(width: 44, height: 66, child: CoverImage(local?.coverUrl ?? f?.cover ?? '', media: local?.media ?? f?.media ?? '', small: true)),
           const SizedBox(width: 10),
           Expanded(
-            child: f == null
+            child: local != null
+                ? Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(local.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(w: FontWeight.w600)),
+                    Text('${local.mt.name} · in ${S.tabName(local.status)}${listId != null ? ' · goes in the list as it is' : ' · not added again'}', style: ts(c: lk.acc, size: 11.5)),
+                  ])
+                : f == null
                 ? Text(r.error ?? 'Nothing found.', style: ts(c: tk.danger, size: 12.5))
                 : Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(w: FontWeight.w600)),
@@ -583,7 +617,7 @@ class _ReviewState extends State<_Review> {
   }
 
   void _add() {
-    final todo = widget.rows.where((r) => !r.skip && r.match != null).toList();
+    final todo = widget.rows.where((r) => !r.skip && (r.local != null || r.match != null)).toList();
     final status0 = status, cat = category, list = listId;
     Navigator.pop(context);
     Jobs.I.add(Job('Adding ${todo.length} titles', (j) async {
@@ -591,6 +625,11 @@ class _ReviewState extends State<_Review> {
       var failed = 0;
       for (var i = 0; i < todo.length; i++) {
         if (!await j.checkpoint()) break;
+        final local = todo[i].local;
+        if (local != null) {
+          ids.add(local.id);
+          continue;
+        }
         var f = todo[i].match!;
         j.progress(i, total: todo.length, detail: f.name);
         try {
@@ -613,10 +652,16 @@ class _ReviewState extends State<_Review> {
         }
       }
       final l = st.list(list);
-      if (l != null && ids.isNotEmpty) st.addToList(l, ids);
+      final added = todo.where((r) => r.local == null).length;
+      if (l != null && ids.isNotEmpty) {
+        // In the order written; ones already in the list move to their written place.
+        final rest = l.items.where((i) => !ids.contains(i)).toList();
+        st.setListOrder(l, [...rest, ...{...ids}]);
+      }
       j.progress(todo.length, total: todo.length);
-      toast('${ids.length} titles added to ${S.tabName(status0)}${failed > 0 ? ' ($failed with fewer details: their lookups failed)' : ''}');
-      return '${ids.length} titles added';
+      final msg = l != null ? '${ids.length} titles put in "${l.name}" ($added new to the library)' : '$added titles added to ${S.tabName(status0)}';
+      toast('$msg${failed > 0 ? ' · $failed with fewer details (their lookups failed)' : ''}');
+      return msg;
     }, canPause: true));
   }
 }

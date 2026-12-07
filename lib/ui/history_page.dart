@@ -7,6 +7,7 @@ import '../core/model.dart';
 import '../core/store.dart';
 import 'app.dart';
 import 'common.dart';
+import 'cover.dart';
 import 'history_text.dart';
 import 'title_panel.dart';
 import 'widgets.dart';
@@ -100,7 +101,11 @@ class _HistoryPageState extends State<HistoryPage> {
         final ownerTitle = st.title(owner);
         return Container(
           color: tk.ground,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          alignment: Alignment.topCenter,
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1040),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             PageHeader('History', '$total changes recorded. Every one can be undone, and undoing is recorded too.', trailing: [
               Btn('Trash${trashN == 0 ? '' : ' · $trashN'}', icon: Icons.delete_outline, onTap: () => Nav.I.go(PageId.trash)),
             ]),
@@ -145,6 +150,7 @@ class _HistoryPageState extends State<HistoryPage> {
                   : ListView(padding: const EdgeInsets.fromLTRB(12, 0, 12, 40), children: items),
             ),
           ]),
+          ),
         );
       },
     );
@@ -177,6 +183,8 @@ class _HistoryPageState extends State<HistoryPage> {
             ),
             child: Row(children: [
               SizedBox(width: 48, child: Text(_time(o.ts), style: ts(c: tk.faint, size: 12, tab: true))),
+              _thumb(o, titleId),
+              const SizedBox(width: 10),
               Icon(icon, size: 16 * sc, color: color),
               const SizedBox(width: 8),
               Expanded(
@@ -207,6 +215,22 @@ class _HistoryPageState extends State<HistoryPage> {
           ),
         ),
       ),
+    );
+  }
+
+  /// A small cover for the title the change was about (a list or other change gets an icon).
+  Widget _thumb(Op o, String? titleId) {
+    final t = st.title(titleId);
+    return SizedBox(
+      width: 30 * sc,
+      height: 44 * sc,
+      child: t != null
+          ? CoverImage(t.coverUrl, media: t.media, small: true, radius: 4)
+          : Container(
+              decoration: BoxDecoration(color: tk.raised, borderRadius: BorderRadius.circular(4)),
+              child: Icon(switch (o.type) { T.list => Icons.format_list_numbered, T.category => Icons.folder_outlined, T.preset => Icons.bookmark_outline, _ => Icons.local_movies_outlined },
+                  size: 15 * sc, color: tk.faint),
+            ),
     );
   }
 

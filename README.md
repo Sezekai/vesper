@@ -85,7 +85,7 @@ Settings → Backups and import:
 | K | Keyboard shortcuts |
 | N, A | Add a title |
 | /, Ctrl+F | Search |
-| 1 2 3 4 5 | In Progress, Planned, On Hold, Completed, Dropped |
+| 1 to 6 | All, In Progress, Planned, On Hold, Completed, Dropped |
 | R | Random pick from what's shown |
 | ← → / PgUp PgDn | Previous / next title |
 | Home, End | First / last title |
