@@ -96,6 +96,7 @@ class ViewSpec {
     TriSet? platforms,
     TriSet? releaseStatus,
     TriSet? status,
+    TriSet? country,
     Range? year,
     Range? minutes,
     Range? count,
@@ -114,6 +115,7 @@ class ViewSpec {
         platforms = platforms ?? TriSet(),
         releaseStatus = releaseStatus ?? TriSet(),
         status = status ?? TriSet(),
+        country = country ?? TriSet(),
         year = year ?? Range(),
         minutes = minutes ?? Range(),
         count = count ?? Range(),
@@ -124,6 +126,9 @@ class ViewSpec {
   String sort;
   bool desc;
   TriSet media, genres, tags, platforms, releaseStatus, status;
+
+  /// Country of origin (KR, JP, US…).
+  TriSet country;
 
   /// Release year; whole length in minutes (a film's runtime, a show's
   /// episodes together); episodes/chapters/pages; your rating; public score
@@ -147,12 +152,12 @@ class ViewSpec {
   int seed;
 
   bool get hasFilters =>
-      !media.isEmpty || !genres.isEmpty || !tags.isEmpty || !platforms.isEmpty || !releaseStatus.isEmpty || !status.isEmpty ||
+      !media.isEmpty || !genres.isEmpty || !tags.isEmpty || !platforms.isEmpty || !releaseStatus.isEmpty || !status.isEmpty || !country.isEmpty ||
       !year.isEmpty || !minutes.isEmpty || !count.isEmpty || !rating.isEmpty || !score.isEmpty || !times.isEmpty ||
       favourite != null || unwatched != null || rated != null || people.trim().isNotEmpty;
 
   int get filterCount => [
-        !media.isEmpty, !genres.isEmpty, !tags.isEmpty, !platforms.isEmpty, !releaseStatus.isEmpty, !status.isEmpty,
+        !media.isEmpty, !genres.isEmpty, !tags.isEmpty, !platforms.isEmpty, !releaseStatus.isEmpty, !status.isEmpty, !country.isEmpty,
         !year.isEmpty, !minutes.isEmpty, !count.isEmpty, !rating.isEmpty, !score.isEmpty, !times.isEmpty,
         favourite != null, unwatched != null, rated != null, people.trim().isNotEmpty,
       ].where((x) => x).length;
@@ -164,6 +169,7 @@ class ViewSpec {
     platforms = TriSet();
     releaseStatus = TriSet();
     status = TriSet();
+    country = TriSet();
     year = Range();
     minutes = Range();
     count = Range();
@@ -185,6 +191,7 @@ class ViewSpec {
         if (!platforms.isEmpty) 'platforms': platforms.toJson(),
         if (!releaseStatus.isEmpty) 'releaseStatus': releaseStatus.toJson(),
         if (!status.isEmpty) 'status': status.toJson(),
+        if (!country.isEmpty) 'country': country.toJson(),
         if (!year.isEmpty) 'year': year.toJson(),
         if (!minutes.isEmpty) 'minutes': minutes.toJson(),
         if (!count.isEmpty) 'count': count.toJson(),
@@ -209,6 +216,7 @@ class ViewSpec {
       platforms: TriSet.fromJson(m['platforms']),
       releaseStatus: TriSet.fromJson(m['releaseStatus']),
       status: TriSet.fromJson(m['status']),
+      country: TriSet.fromJson(m['country']),
       year: Range.fromJson(m['year']),
       minutes: Range.fromJson(m['minutes']),
       count: Range.fromJson(m['count']),
@@ -237,6 +245,7 @@ class ViewSpec {
     if (!tags.matches(t.tags)) return false;
     if (!platforms.matches([...t.platforms, if (t.myPlatform != null) t.myPlatform!], any: true)) return false;
     if (!releaseStatus.matches([t.releaseStatus ?? ''], any: true)) return false;
+    if (!country.matches([t.country ?? ''], any: true)) return false;
     if (!year.ok(t.year)) return false;
     if (!minutes.ok(t.totalMinutes)) return false;
     if (!count.ok(t.total)) return false;
@@ -360,3 +369,13 @@ List<Upcoming> upcomingFor(Store s, {int days = 90, Day? from}) {
   });
   return out;
 }
+
+/// Country names for the codes the sources give.
+const countryNames = <String, String>{
+  'KR': 'Korea', 'JP': 'Japan', 'CN': 'China', 'TW': 'Taiwan', 'HK': 'Hong Kong', 'US': 'USA', 'GB': 'UK', 'FR': 'France',
+  'DE': 'Germany', 'IT': 'Italy', 'ES': 'Spain', 'IN': 'India', 'CA': 'Canada', 'AU': 'Australia', 'MX': 'Mexico',
+  'BR': 'Brazil', 'TH': 'Thailand', 'SE': 'Sweden', 'DK': 'Denmark', 'NO': 'Norway', 'IE': 'Ireland', 'NZ': 'New Zealand',
+  'RU': 'Russia', 'PL': 'Poland', 'TR': 'Turkey', 'PH': 'Philippines', 'ID': 'Indonesia', 'BE': 'Belgium', 'NL': 'Netherlands',
+};
+
+String countryName(String code) => countryNames[code] ?? code;

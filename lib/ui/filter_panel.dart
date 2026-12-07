@@ -198,6 +198,8 @@ class _FilterDialogState extends State<_FilterDialog> {
     final tags = valuesInUse(widget.pool, (t) => t.tags);
     final platforms = valuesInUse(widget.pool, (t) => [...t.platforms, if (t.myPlatform != null) t.myPlatform!]).take(24).toList();
     const rs = {'releasing': 'Releasing', 'finished': 'Finished', 'upcoming': 'Not out yet', 'hiatus': 'On hiatus', 'cancelled': 'Cancelled'};
+    final countries = valuesInUse(widget.pool, (t) => [if (t.country != null) t.country!]).take(20).toList();
+    final countryCounts = _counts((t) => [if (t.country != null) t.country!]);
     return AppDialog(
       title: 'Filters',
       width: 760,
@@ -231,6 +233,10 @@ class _FilterDialogState extends State<_FilterDialog> {
             if (platforms.isNotEmpty)
               _group('Platforms', [
                 Wrap(children: [for (final g in platforms) _tri(g, v.platforms.state(g), () => _set(() => v.platforms.cycle(g)))]),
+              ]),
+            if (countries.isNotEmpty)
+              _group('Country', [
+                Wrap(children: [for (final c in countries) _tri(countryName(c), v.country.state(c), () => _set(() => v.country.cycle(c)), count: countryCounts[c])]),
               ]),
             _group('Release', [
               Wrap(children: [for (final e in rs.entries) _tri(e.value, v.releaseStatus.state(e.key), () => _set(() => v.releaseStatus.cycle(e.key)))]),
@@ -381,6 +387,7 @@ class ActiveFilters extends StatelessWidget {
     tri((v) => v.tags, (g) => g);
     tri((v) => v.platforms, (g) => g);
     tri((v) => v.releaseStatus, (g) => rs[g] ?? g);
+    tri((v) => v.country, countryName);
     void range(Range Function(ViewSpec) pick, String label) {
       final r = pick(spec);
       if (r.isEmpty) return;

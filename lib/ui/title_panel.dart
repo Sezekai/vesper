@@ -4,6 +4,7 @@ import '../core/dates.dart';
 import '../core/jobs.dart';
 import '../core/lookup.dart';
 import '../core/model.dart';
+import '../core/query.dart' show countryName;
 import '../core/store.dart';
 import 'add_dialog.dart';
 import 'app.dart';
@@ -533,7 +534,7 @@ class _BodyState extends State<_Body> {
       if (t.creators.isNotEmpty) (switch (t.media) { 'movie' => 'Director', 'tv' => 'Created by', 'game' => 'Developer', 'anime' => 'Staff', _ => 'Author' }, t.creators.join(', ')),
       if (t.studios.isNotEmpty) (switch (t.media) { 'anime' => 'Studio', 'tv' => 'Network', 'movie' => 'Studio', _ => 'Publisher' }, t.studios.join(', ')),
       if (t.platforms.isNotEmpty) ('Platforms', t.platforms.join(', ')),
-      if (t.country != null) ('Country', t.country!),
+      if (t.country != null) ('Country', countryName(t.country!)),
       if (t.language != null) ('Language', t.language!),
       ('Added', fullWhen(t.created)),
       if (t.statusAt != null) ('In this tab since', fullWhen(t.statusAt!)),

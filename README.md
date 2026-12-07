@@ -29,7 +29,7 @@ The in-app browser (for looking things up by hand and reading web novels) uses M
 - **Rewatches and rereads:** starting a Completed title again begins a new run; the old one keeps its dates and rating. Times watched or read shows on the cover and in the details.
 - **Rating** 1 to 10, favourites, your own tags, and as many notes as you like on each title.
 - **Sort** by your own order (drag to reorder), title, date added, start or finish date, last updated, release date, your rating, public rating, length, running time, progress, what's left, times watched, type, or at random. Each can be reversed.
-- **Filters** combine and each can include or leave out: type, genre, your tags, platform, release status, release year, running time, length, your rating, public rating, times finished, favourites, what's still to go, and who made it. Save any mix as a **preset**.
+- **Filters** combine and each can include or leave out: type, genre, your tags, platform, country, release status, release year, running time, length, your rating, public rating, times finished, favourites, what's still to go, and who made it. Save any mix as a **preset**.
 - **Random pick** (R): a random title from what's shown.
 - **Grid, compact or list**, with a cover size slider (or Ctrl + mouse wheel).
 - **Right-click** a cover for quick actions; Ctrl-click and Shift-click tick several for moving, adding to a list or deleting together.
