@@ -47,7 +47,9 @@ class Covers {
     final f = File(path);
     if (f.existsSync()) return Future.value(f);
     if (isLocal(ref)) return Future.value(null);
-    return _inFlight[ref] ??= _download(ref, f).whenComplete(() => _inFlight.remove(ref));
+    return _inFlight[ref] ??= _download(ref, f).whenComplete(() {
+      _inFlight.remove(ref);
+    });
   }
 
   Future<File?> _download(String url, File f) async {
