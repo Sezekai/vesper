@@ -2,7 +2,7 @@ name: vesper
 description: "Vesper: plan and track everything you watch, read and play."
 publish_to: 'none'
 
-version: 1.2.0+5
+version: 1.2.1+6
 
 environment:
   sdk: ^3.14.0

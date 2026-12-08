@@ -1,3 +1,8 @@
+Vesper 1.2.1
+
+- Google sign-in is built in on the PC and the phone: Settings → Sync → Connect Google Drive works without pasting a client ID.
+- The Android app is signed with the release key, so later versions install over it and keep the phone's library.
+
 Vesper 1.2.0
 
 - **The Android app.** The same library on the phone, with a bar along the bottom: Library, Lists, Upcoming, History and Settings. Tap a cover to open it, hold it for the quick actions, and use + to add a title.
