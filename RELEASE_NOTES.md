@@ -1,3 +1,7 @@
+Vesper 1.1.1
+
+- The Library has space at the top and both sides again, and the status headings, category names and covers all start from the same line.
+
 Vesper 1.1.0
 
 - **All** tab first in the Library: everything, grouped by status (In Progress, Planned…) and then by category, in the same order as the tabs.

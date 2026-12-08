@@ -18,6 +18,10 @@ import 'widgets.dart';
 
 // ---------------------------------------------------------------- shared actions
 
+/// The space either side of the covers. Category names line up with the
+/// covers' left edge; their arrows sit in the space to the left.
+const gutter = 36.0;
+
 /// The Library's first tab: everything, grouped by status, then category.
 const allTab = 'all';
 
@@ -79,8 +83,8 @@ class DropZone extends StatelessWidget {
           });
         },
         builder: (context, cand, _) => Container(
-          height: 18,
-          margin: const EdgeInsets.symmetric(horizontal: 12),
+          height: 14,
+          margin: const EdgeInsets.symmetric(horizontal: gutter),
           alignment: Alignment.center,
           child: cand.isEmpty ? null : Container(height: 3, decoration: BoxDecoration(gradient: lk.grad, borderRadius: BorderRadius.circular(2))),
         ),
@@ -103,7 +107,7 @@ class TypeBar extends StatelessWidget {
     final types = mediaTypes.where((m) => counts.containsKey(m.id) || spec.media.inc.contains(m.id)).toList();
     if (types.length < 2 && spec.media.isEmpty) return const SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      padding: const EdgeInsets.fromLTRB(gutter, 0, gutter, 8),
       child: Wrap(spacing: 6, runSpacing: 6, children: [
         Pill('All types', active: spec.media.isEmpty, onTap: () => onChanged(spec.copy()..media = TriSet())),
         for (final m in types)
@@ -308,6 +312,7 @@ class _LibraryPageState extends State<LibraryPage> {
         controller: scroll,
         physics: ctrlDown ? const NeverScrollableScrollPhysics() : null,
         slivers: [
+          const SliverToBoxAdapter(child: SizedBox(height: 6)),
           for (final s in sections)
             if (s.isHeading)
               SliverToBoxAdapter(child: _statusHeading(s.status, s.count))
@@ -356,24 +361,23 @@ class _LibraryPageState extends State<LibraryPage> {
       onWillAcceptWithDetails: (d) => st.title(d.data) != null && st.title(d.data)!.status != status,
       onAcceptWithDetails: (d) => moveTo(d.data, status, st.defaultCategory(status), null, const []),
       builder: (context, cand, _) => Container(
-        margin: const EdgeInsets.fromLTRB(12, 18, 12, 2),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        margin: const EdgeInsets.fromLTRB(gutter - 34, 14, gutter - 16, 4),
+        padding: const EdgeInsets.fromLTRB(0, 6, 10, 6),
         decoration: BoxDecoration(
           color: cand.isNotEmpty ? lk.tint(tk.panel, 0.2) : tk.panel,
           borderRadius: BorderRadius.circular(lk.rControl),
-          border: Border(left: BorderSide(color: lk.acc, width: 3)),
         ),
         child: Row(children: [
           IconBtn(hidden ? Icons.chevron_right : Icons.expand_more, tooltip: hidden ? 'Show' : 'Hide', onTap: () {
             if (!cfg.collapsed.remove(key)) cfg.collapsed.add(key);
             cfg.save();
           }),
-          const SizedBox(width: 6),
-          Icon(mediaIconForTab(status), size: 18 * sc, color: lk.acc),
-          const SizedBox(width: 8),
+          const SizedBox(width: 4),
           Text(S.tabName(status), style: ts(size: 17, w: FontWeight.w700)),
           const SizedBox(width: 8),
           Text('$count', style: ts(c: tk.faint, tab: true)),
+          const SizedBox(width: 10),
+          Icon(mediaIconForTab(status), size: 16 * sc, color: lk.acc),
           const Spacer(),
           Btn.ghost('Open the tab', dense: true, onTap: () => Nav.I.openTab(status)),
         ]),
@@ -424,7 +428,7 @@ class _LibraryPageState extends State<LibraryPage> {
 
   Widget _toolbar(ViewSpec spec, List<Title> inTab, int shown) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 10, 12, 8),
+      padding: const EdgeInsets.fromLTRB(gutter, 10, gutter - 8, 8),
       child: Wrap(
         crossAxisAlignment: WrapCrossAlignment.center,
         spacing: 8,
@@ -487,7 +491,7 @@ class _LibraryPageState extends State<LibraryPage> {
   Widget _sectionHeader(MediaCategory? c, int count, ViewSpec v, String status) {
     final collapsed = c != null && cfg.collapsed.contains(c.id);
     final header = Padding(
-      padding: EdgeInsets.fromLTRB(tab == allTab ? 28 : 12, 12, 12, 6),
+      padding: const EdgeInsets.fromLTRB(gutter - 34, 10, gutter, 6),
       child: Row(children: [
         IconBtn(collapsed ? Icons.chevron_right : Icons.expand_more, tooltip: collapsed ? 'Show' : 'Hide', onTap: c == null
             ? null
@@ -525,7 +529,7 @@ class _LibraryPageState extends State<LibraryPage> {
         onWillAcceptWithDetails: (d) => st.title(d.data) != null,
         onAcceptWithDetails: (d) => moveTo(d.data, status, c?.id, null, const []),
         builder: (context, cand, _) => Container(
-          margin: EdgeInsets.fromLTRB(tab == allTab ? 60 : 46, 2, 16, 10),
+          margin: const EdgeInsets.fromLTRB(gutter, 2, gutter, 10),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
           decoration: BoxDecoration(
             color: cand.isNotEmpty ? lk.tint(tk.panel, 0.2) : null,
@@ -776,7 +780,7 @@ class TitleGrid extends StatelessWidget {
     final display = cfg.display;
     if (display == 'list') {
       return SliverPadding(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
+        padding: const EdgeInsets.symmetric(horizontal: gutter - 8),
         sliver: SliverList.builder(
           itemCount: titles.length,
           itemBuilder: (context, i) => TitleTile(t: titles[i], row: true, grid: this, index: i),
@@ -787,7 +791,7 @@ class TitleGrid extends StatelessWidget {
     final compact = display == 'compact';
     final textH = compact ? 0.0 : 18 * sc * 2 + 38 * sc;
     return SliverPadding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      padding: const EdgeInsets.fromLTRB(gutter, 4, gutter, 0),
       sliver: SliverGrid.builder(
         gridDelegate: _CoverGrid(w, textH),
         itemCount: titles.length,
