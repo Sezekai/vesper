@@ -174,6 +174,17 @@ Future<void> sendToRecycleBin(String path) async {
     }
     return;
   }
+  if (Platform.isAndroid) {
+    // The phone has no Recycle Bin: a Trash folder in Vesper's own storage.
+    final bin = Directory(p.join(AppPaths.I.data, 'Trash'))..createSync(recursive: true);
+    final to = uniquePath(p.join(bin.path, p.basename(path)));
+    if (Directory(path).existsSync()) {
+      await Directory(path).rename(to);
+    } else {
+      await File(path).rename(to);
+    }
+    return;
+  }
   // Linux (tests): the desktop trash folder.
   final home = Platform.environment['HOME'] ?? '/tmp';
   final trash = Directory(p.join(home, '.local', 'share', 'Trash', 'files'))..createSync(recursive: true);

@@ -153,6 +153,7 @@ class Store extends ChangeNotifier {
     db.execute('CREATE INDEX IF NOT EXISTS ops_grp ON ops(grp)');
     db.execute('CREATE TABLE IF NOT EXISTS recs(type TEXT, id TEXT, data TEXT, clk TEXT, PRIMARY KEY(type, id))');
     db.execute('CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT)');
+    db.execute('CREATE TABLE IF NOT EXISTS purged(id TEXT PRIMARY KEY)');
     final dev = db.select("SELECT v FROM meta WHERE k='device'");
     String device;
     if (dev.isEmpty) {
@@ -331,6 +332,8 @@ class Store extends ChangeNotifier {
   /// The changes made together with one (a bulk action), oldest first.
   List<Op> opsInGroup(String group) => [for (final r in db.select('SELECT * FROM ops WHERE grp = ? ORDER BY hlc', [group])) _opFromRow(r)];
 
+  bool _isPurged(String id) => db.select('SELECT 1 FROM purged WHERE id = ?', [id]).isNotEmpty;
+
   bool hasOp(String id) => db.select('SELECT 1 FROM ops WHERE id = ?', [id]).isNotEmpty;
 
   /// The recorded changes with these ids, oldest first.
@@ -444,7 +447,17 @@ class Store extends ChangeNotifier {
   bool apply(Op op, {bool notify = true}) {
     if (hasOp(op.id)) return false;
     String? projectOf;
-    if (!op.histOnly) {
+    if (op.kind == 'purge') {
+      // Gone for good (on this device or another): forget it, and ignore
+      // late changes to it from devices that hadn't heard yet.
+      final gone = get(op.type, op.eid);
+      projectOf = gone == null ? null : _projectFor(gone);
+      raw(op.type).remove(op.eid);
+      db.execute('DELETE FROM recs WHERE type = ? AND id = ?', [op.type, op.eid]);
+      db.execute('INSERT OR IGNORE INTO purged(id) VALUES(?)', [op.eid]);
+    } else if (!op.histOnly && _isPurged(op.eid)) {
+      // A change to something already gone for good: keep the line, change nothing.
+    } else if (!op.histOnly) {
       final m = raw(op.type);
       final rec = m[op.eid] ?? (m[op.eid] = makeRec(op.type, op.eid));
       var changed = false;
@@ -741,8 +754,6 @@ class Store extends ChangeNotifier {
           id: newId(), hlc: _tick(), ts: DateTime.now().millisecondsSinceEpoch, device: device, kind: 'purge', type: g.type, eid: g.id,
           title: g.title, group: _group, histOnly: true,
         ));
-        raw(g.type).remove(g.id);
-        db.execute('DELETE FROM recs WHERE type = ? AND id = ?', [g.type, g.id]);
       }
       _dirty = true;
     }, undoable: false);

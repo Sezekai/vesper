@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' hide Title;
 
 import '../core/model.dart';
+import '../core/platform.dart';
 import '../core/query.dart';
 import '../core/settings.dart';
 import '../core/store.dart';
@@ -14,13 +15,15 @@ import 'app.dart';
 import 'common.dart';
 import 'cover.dart';
 import 'filter_panel.dart';
+import 'phone.dart' show PhoneSyncIcon;
 import 'widgets.dart';
 
 // ---------------------------------------------------------------- shared actions
 
 /// The space either side of the covers. Category names line up with the
 /// covers' left edge; their arrows sit in the space to the left.
-const gutter = 36.0;
+/// Space either side of the library (less on the phone).
+double get gutter => isPhone ? 12.0 : 36.0;
 
 /// The Library's first tab: everything, grouped by status, then category.
 const allTab = 'all';
@@ -84,7 +87,7 @@ class DropZone extends StatelessWidget {
         },
         builder: (context, cand, _) => Container(
           height: 14,
-          margin: const EdgeInsets.symmetric(horizontal: gutter),
+          margin: EdgeInsets.symmetric(horizontal: gutter),
           alignment: Alignment.center,
           child: cand.isEmpty ? null : Container(height: 3, decoration: BoxDecoration(gradient: lk.grad, borderRadius: BorderRadius.circular(2))),
         ),
@@ -106,9 +109,7 @@ class TypeBar extends StatelessWidget {
     }
     final types = mediaTypes.where((m) => counts.containsKey(m.id) || spec.media.inc.contains(m.id)).toList();
     if (types.length < 2 && spec.media.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(gutter, 0, gutter, 8),
-      child: Wrap(spacing: 6, runSpacing: 6, children: [
+    final pills = <Widget>[
         Pill('All types', active: spec.media.isEmpty, onTap: () => onChanged(spec.copy()..media = TriSet())),
         for (final m in types)
           Pill(
@@ -128,7 +129,22 @@ class TypeBar extends StatelessWidget {
               onChanged(c);
             },
           ),
-      ]),
+    ];
+    if (isPhone) {
+      return SizedBox(
+        height: 34 * sc + 8,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 8),
+          itemCount: pills.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 6),
+          itemBuilder: (_, i) => Center(child: pills[i]),
+        ),
+      );
+    }
+    return Padding(
+      padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 8),
+      child: Wrap(spacing: 6, runSpacing: 6, children: pills),
     );
   }
 }
@@ -192,7 +208,7 @@ Future<void> titleMenu(BuildContext anchor, Title t) async {
     if (cats.isNotEmpty) ('Category…', Icons.folder_outlined, 'category'),
     ('Add to a list…', Icons.playlist_add, 'list'),
     (t.favourite ? 'Not a favourite' : 'Favourite', t.favourite ? Icons.favorite : Icons.favorite_border, 'fav'),
-    ('Open', Icons.open_in_new, 'wide'),
+    if (isPhone) ('Select', Icons.check_circle_outline, 'tick') else ('Open', Icons.open_in_new, 'wide'),
     ('', null, '-'),
     ('Move to trash', Icons.delete_outline, 'delete'),
   ], width: 240);
@@ -206,6 +222,7 @@ Future<void> titleMenu(BuildContext anchor, Title t) async {
   if (r == 'list') await addToListMenu(anchor, [t.id]);
   if (r == 'fav') st.update(t, {'favourite': !t.favourite});
   if (r == 'wide') Nav.I.openTitle(t.id);
+  if (r == 'tick') Nav.I.tick(t.id);
   if (r == 'delete' && anchor.mounted) await deleteWithConfirm(anchor, t);
 }
 
@@ -357,29 +374,30 @@ class _LibraryPageState extends State<LibraryPage> {
   Widget _statusHeading(String status, int count) {
     final key = 'status:$status';
     final hidden = cfg.collapsed.contains(key);
+    final chevron = IconBtn(hidden ? Icons.chevron_right : Icons.expand_more, tooltip: hidden ? 'Show' : 'Hide', onTap: () {
+      if (!cfg.collapsed.remove(key)) cfg.collapsed.add(key);
+      cfg.save();
+    });
     return DragTarget<String>(
       onWillAcceptWithDetails: (d) => st.title(d.data) != null && st.title(d.data)!.status != status,
       onAcceptWithDetails: (d) => moveTo(d.data, status, st.defaultCategory(status), null, const []),
       builder: (context, cand, _) => Container(
-        margin: const EdgeInsets.fromLTRB(gutter - 34, 14, gutter - 16, 4),
-        padding: const EdgeInsets.fromLTRB(0, 6, 10, 6),
+        margin: isPhone ? const EdgeInsets.fromLTRB(4, 12, 4, 4) : EdgeInsets.fromLTRB(gutter - 34, 14, gutter - 16, 4),
+        padding: EdgeInsets.fromLTRB(isPhone ? 8 : 0, 6, isPhone ? 0 : 10, 6),
         decoration: BoxDecoration(
           color: cand.isNotEmpty ? lk.tint(tk.panel, 0.2) : tk.panel,
           borderRadius: BorderRadius.circular(lk.rControl),
         ),
         child: Row(children: [
-          IconBtn(hidden ? Icons.chevron_right : Icons.expand_more, tooltip: hidden ? 'Show' : 'Hide', onTap: () {
-            if (!cfg.collapsed.remove(key)) cfg.collapsed.add(key);
-            cfg.save();
-          }),
-          const SizedBox(width: 4),
+          if (!isPhone) ...[chevron, const SizedBox(width: 4)],
           Text(S.tabName(status), style: ts(size: 17, w: FontWeight.w700)),
           const SizedBox(width: 8),
           Text('$count', style: ts(c: tk.faint, tab: true)),
           const SizedBox(width: 10),
           Icon(mediaIconForTab(status), size: 16 * sc, color: lk.acc),
           const Spacer(),
-          Btn.ghost('Open the tab', dense: true, onTap: () => Nav.I.openTab(status)),
+          Btn.ghost(isPhone ? 'Open' : 'Open the tab', dense: true, onTap: () => Nav.I.openTab(status)),
+          if (isPhone) chevron,
         ]),
       ),
     );
@@ -387,10 +405,13 @@ class _LibraryPageState extends State<LibraryPage> {
 
   Widget _tabs() {
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+      padding: EdgeInsets.fromLTRB(isPhone ? 4 : 12, isPhone ? 4 : 10, isPhone ? 4 : 12, 0),
       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: tk.line))),
       child: LayoutBuilder(
         builder: (context, box) {
+          if (isPhone) {
+            return SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [for (final s in [allTab, ...S.all]) _tab(s)]));
+          }
           final narrow = box.maxWidth < 640;
           return Row(children: [for (final s in [allTab, ...S.all]) Flexible(child: _tab(s, narrow: narrow))]);
         },
@@ -427,8 +448,9 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 
   Widget _toolbar(ViewSpec spec, List<Title> inTab, int shown) {
+    if (isPhone) return _phoneToolbar(spec, inTab, shown);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(gutter, 10, gutter - 8, 8),
+      padding: EdgeInsets.fromLTRB(gutter, 10, gutter - 8, 8),
       child: Wrap(
         crossAxisAlignment: WrapCrossAlignment.center,
         spacing: 8,
@@ -488,18 +510,87 @@ class _LibraryPageState extends State<LibraryPage> {
     );
   }
 
+  /// The phone: search on its own line, then filter, sort and the rest.
+  Widget _phoneToolbar(ViewSpec spec, List<Title> inTab, int shown) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(gutter, 10, 4, 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Expanded(
+            child: Field(
+              controller: search,
+              focusNode: Nav.I.searchFocus,
+              hint: 'Search ${tabLabel(tab)}',
+              icon: Icons.search,
+              onChanged: (s) {
+                Nav.I.search = s;
+                Nav.I.changed();
+              },
+              onClear: () {
+                Nav.I.search = '';
+                Nav.I.changed();
+              },
+            ),
+          ),
+          const PhoneSyncIcon(),
+          Builder(builder: (b) => IconBtn(Icons.more_vert, tooltip: 'More', onTap: () => _phoneMore(b))),
+        ]),
+        const SizedBox(height: 8),
+        Row(children: [
+          FilterButton(spec: spec, pool: inTab, onChanged: (v) => saveView(tabKey, v)),
+          const SizedBox(width: 6),
+          Flexible(child: SortControls(spec: spec, onChanged: (v) => saveView(tabKey, v))),
+          const Spacer(),
+          IconBtn(Icons.casino_outlined, tooltip: 'Random pick', onTap: () => randomPickFromShown(context)),
+          Padding(
+            padding: const EdgeInsets.only(left: 4, right: 8),
+            child: Text(spec.hasFilters || Nav.I.search.isNotEmpty ? '$shown/${inTab.length}' : '${inTab.length}', style: ts(c: tk.faint, tab: true)),
+          ),
+        ]),
+      ]),
+    );
+  }
+
+  Future<void> _phoneMore(BuildContext b) async {
+    final r = await menuAt(b, [
+      ('Grid', cfg.display == 'grid' ? Icons.radio_button_checked : Icons.radio_button_off, 'grid'),
+      ('Compact grid', cfg.display == 'compact' ? Icons.radio_button_checked : Icons.radio_button_off, 'compact'),
+      ('List', cfg.display == 'list' ? Icons.radio_button_checked : Icons.radio_button_off, 'list'),
+      ('', null, '-'),
+      if (cfg.phoneCols > 2) ('Bigger covers', Icons.zoom_in, 'bigger'),
+      if (cfg.phoneCols < 5) ('Smaller covers', Icons.zoom_out, 'smaller'),
+      ('', null, '-'),
+      ('Presets…', Icons.bookmarks_outlined, 'presets'),
+      ('Categories…', Icons.folder_outlined, 'cats'),
+    ], width: 240);
+    if (r == null || !b.mounted) return;
+    switch (r) {
+      case 'grid' || 'compact' || 'list':
+        cfg.display = r;
+      case 'bigger':
+        cfg.phoneCols--;
+      case 'smaller':
+        cfg.phoneCols++;
+      case 'presets':
+        await showPresets(b, (v) => saveView(tabKey, v));
+      case 'cats':
+        await showCategoriesDialog(b, tab == allTab ? S.progress : tab);
+    }
+    cfg.save();
+  }
+
   Widget _sectionHeader(MediaCategory? c, int count, ViewSpec v, String status) {
     final collapsed = c != null && cfg.collapsed.contains(c.id);
+    final chevron = IconBtn(collapsed ? Icons.chevron_right : Icons.expand_more, tooltip: collapsed ? 'Show' : 'Hide', onTap: c == null
+        ? null
+        : () {
+            if (!cfg.collapsed.remove(c.id)) cfg.collapsed.add(c.id);
+            cfg.save();
+          });
     final header = Padding(
-      padding: const EdgeInsets.fromLTRB(gutter - 34, 10, gutter, 6),
+      padding: EdgeInsets.fromLTRB(isPhone ? gutter : gutter - 34, 10, isPhone ? 0 : gutter, 6),
       child: Row(children: [
-        IconBtn(collapsed ? Icons.chevron_right : Icons.expand_more, tooltip: collapsed ? 'Show' : 'Hide', onTap: c == null
-            ? null
-            : () {
-                if (!cfg.collapsed.remove(c.id)) cfg.collapsed.add(c.id);
-                cfg.save();
-              }),
-        const SizedBox(width: 4),
+        if (!isPhone) ...[chevron, const SizedBox(width: 4)],
         Text(c?.name ?? 'No category', style: ts(size: 15, w: FontWeight.w700, c: c == null ? tk.sec : tk.text)),
         const SizedBox(width: 8),
         Text('$count', style: ts(c: tk.faint, tab: true)),
@@ -513,6 +604,7 @@ class _LibraryPageState extends State<LibraryPage> {
           Builder(
             builder: (bctx) => IconBtn(Icons.more_horiz, tooltip: 'Category options', onTap: () => _categoryMenu(bctx, c)),
           ),
+        if (isPhone && c != null) chevron,
       ]),
     );
     return DragTarget<String>(
@@ -529,7 +621,7 @@ class _LibraryPageState extends State<LibraryPage> {
         onWillAcceptWithDetails: (d) => st.title(d.data) != null,
         onAcceptWithDetails: (d) => moveTo(d.data, status, c?.id, null, const []),
         builder: (context, cand, _) => Container(
-          margin: const EdgeInsets.fromLTRB(gutter, 2, gutter, 10),
+          margin: EdgeInsets.fromLTRB(gutter, 2, gutter, 10),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
           decoration: BoxDecoration(
             color: cand.isNotEmpty ? lk.tint(tk.panel, 0.2) : null,
@@ -780,7 +872,7 @@ class TitleGrid extends StatelessWidget {
     final display = cfg.display;
     if (display == 'list') {
       return SliverPadding(
-        padding: const EdgeInsets.symmetric(horizontal: gutter - 8),
+        padding: EdgeInsets.symmetric(horizontal: gutter - 8),
         sliver: SliverList.builder(
           itemCount: titles.length,
           itemBuilder: (context, i) => TitleTile(t: titles[i], row: true, grid: this, index: i),
@@ -791,9 +883,9 @@ class TitleGrid extends StatelessWidget {
     final compact = display == 'compact';
     final textH = compact ? 0.0 : 18 * sc * 2 + 38 * sc;
     return SliverPadding(
-      padding: const EdgeInsets.fromLTRB(gutter, 4, gutter, 0),
+      padding: EdgeInsets.fromLTRB(gutter, 4, gutter, 0),
       sliver: SliverGrid.builder(
-        gridDelegate: _CoverGrid(w, textH),
+        gridDelegate: _CoverGrid(w, textH, cols: isPhone ? cfg.phoneCols : null),
         itemCount: titles.length,
         itemBuilder: (context, i) => TitleTile(t: titles[i], grid: this, index: i),
       ),
@@ -802,13 +894,16 @@ class TitleGrid extends StatelessWidget {
 }
 
 class _CoverGrid extends SliverGridDelegate {
-  _CoverGrid(this.width, this.textH);
+  _CoverGrid(this.width, this.textH, {this.cols});
   final double width;
   final double textH;
+
+  /// A fixed number across (the phone), instead of a width.
+  final int? cols;
   @override
   SliverGridLayout getLayout(SliverConstraints c) {
-    const gap = 10.0;
-    final cols = math.max(1, ((c.crossAxisExtent + gap) / (width + gap)).floor());
+    final gap = isPhone ? 8.0 : 10.0;
+    final cols = this.cols ?? math.max(1, ((c.crossAxisExtent + gap) / (width + gap)).floor());
     final cw = (c.crossAxisExtent - gap * (cols - 1)) / cols;
     final h = cw * 1.5 + textH;
     return SliverGridRegularTileLayout(
@@ -822,7 +917,7 @@ class _CoverGrid extends SliverGridDelegate {
   }
 
   @override
-  bool shouldRelayout(_CoverGrid old) => old.width != width || old.textH != textH;
+  bool shouldRelayout(_CoverGrid old) => old.width != width || old.textH != textH || old.cols != cols;
 }
 
 /// One title in a grid or list: click opens, Ctrl/Shift-click ticks,
@@ -854,9 +949,12 @@ class TitleTile extends StatelessWidget {
       builder: (ctx) => GestureDetector(
         onTap: _tap,
         onSecondaryTap: () => titleMenu(ctx, t),
+        // The phone: hold for the quick actions (dragging would fight scrolling).
+        onLongPress: isPhone ? () => titleMenu(ctx, t) : null,
         child: MouseRegion(cursor: SystemMouseCursors.click, child: body),
       ),
     );
+    if (isPhone) return interactive;
     final feedback = Material(
       color: Colors.transparent,
       child: Opacity(opacity: 0.85, child: SizedBox(width: 90, height: 135, child: TitleCover(t, badges: false))),
@@ -960,6 +1058,7 @@ class TitleTile extends StatelessWidget {
   }
 
   Widget _row(bool open, bool ticked, int? rank) {
+    if (isPhone) return _phoneRow(open, ticked, rank);
     return Container(
       height: 84 * sc,
       margin: const EdgeInsets.only(bottom: 2),
@@ -1001,6 +1100,40 @@ class TitleTile extends StatelessWidget {
       ]),
     );
   }
+}
+
+extension _PhoneRow on TitleTile {
+  /// The list view on the phone: cover, name, then progress and rating under it.
+  Widget _phoneRow(bool open, bool ticked, int? rank) => Container(
+        height: 92 * sc,
+        margin: const EdgeInsets.only(bottom: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: ticked ? lk.tint(tk.ground, 0.17) : (index.isOdd ? tk.panel.withValues(alpha: 0.4) : null),
+          borderRadius: BorderRadius.circular(lk.rControl),
+        ),
+        child: Row(children: [
+          if (rank != null) SizedBox(width: 30, child: Text('#$rank', style: ts(w: FontWeight.w700, c: lk.acc, tab: true))),
+          AspectRatio(aspectRatio: 2 / 3, child: CoverImage(t.coverUrl, name: '', media: t.media, small: true)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(t.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: ts(w: FontWeight.w600)),
+              Text(_sub(), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 12, c: tk.faint)),
+              Row(children: [
+                Expanded(child: Text(_time(), maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(size: 12, c: tk.sec))),
+                if (t.rating != null) ...[
+                  Icon(Icons.star_rounded, size: 14 * sc, color: const Color(0xFFFFD166)),
+                  const SizedBox(width: 2),
+                  Text('${t.rating}', style: ts(tab: true, w: FontWeight.w600, size: 12)),
+                ],
+              ]),
+              if (t.fraction != null && t.progress > 0 && !t.mt.isMovie) ...[const SizedBox(height: 4), Progress(value: t.fraction, height: 3)],
+            ]),
+          ),
+          if (ticked) Padding(padding: const EdgeInsets.only(left: 6), child: Icon(Icons.check_circle, color: lk.acc, size: 18 * sc)),
+        ]),
+      );
 }
 
 // ---------------------------------------------------------------- random pick

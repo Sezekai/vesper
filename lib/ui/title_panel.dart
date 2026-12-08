@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart' hide Title;
 
+import '../core/platform.dart';
 import '../core/dates.dart';
 import '../core/jobs.dart';
 import '../core/lookup.dart';
@@ -159,15 +160,21 @@ class _BodyState extends State<_Body> {
         padding: const EdgeInsets.symmetric(horizontal: 8),
         decoration: BoxDecoration(border: Border(bottom: BorderSide(color: tk.line))),
         child: Row(children: [
-          IconBtn(Icons.chevron_left, tooltip: 'Previous (←)', onTap: () => Nav.I.step(-1)),
-          IconBtn(Icons.chevron_right, tooltip: 'Next (→)', onTap: () => Nav.I.step(1)),
+          if (isPhone)
+            IconBtn(Icons.arrow_back, tooltip: 'Back', onTap: Nav.I.closeTitle)
+          else ...[
+            IconBtn(Icons.chevron_left, tooltip: 'Previous (←)', onTap: () => Nav.I.step(-1)),
+            IconBtn(Icons.chevron_right, tooltip: 'Next (→)', onTap: () => Nav.I.step(1)),
+          ],
           const Spacer(),
           IconBtn(t.favourite ? Icons.favorite : Icons.favorite_border,
               tooltip: t.favourite ? 'Favourite' : 'Make a favourite', color: t.favourite ? const Color(0xFFFF6B8B) : null, onTap: () => st.update(t, {'favourite': !t.favourite})),
           IconBtn(Icons.edit_outlined, tooltip: 'Edit', onTap: () => showEditDialog(context, t)),
           Builder(builder: (b) => IconBtn(Icons.more_horiz, tooltip: 'More', onTap: () => _more(b))),
-          IconBtn(Nav.I.wide ? Icons.close_fullscreen : Icons.open_in_full, tooltip: Nav.I.wide ? 'Back to its own size (Enter)' : 'Fill the window (Enter)', onTap: () => Nav.I.openTitle(t.id, wide: !Nav.I.wide)),
-          IconBtn(Icons.close, tooltip: 'Close (Esc)', onTap: Nav.I.closeTitle),
+          if (!isPhone) ...[
+            IconBtn(Nav.I.wide ? Icons.close_fullscreen : Icons.open_in_full, tooltip: Nav.I.wide ? 'Back to its own size (Enter)' : 'Fill the window (Enter)', onTap: () => Nav.I.openTitle(t.id, wide: !Nav.I.wide)),
+            IconBtn(Icons.close, tooltip: 'Close (Esc)', onTap: Nav.I.closeTitle),
+          ],
         ]),
       );
 
@@ -275,7 +282,7 @@ class _BodyState extends State<_Body> {
     final cats = st.categoriesOf(t.status);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       _label('Status'),
-      Seg<String>(
+      SingleChildScrollView(scrollDirection: Axis.horizontal, child: Seg<String>(
         value: t.status,
         items: [for (final s in S.all) (s, S.label(s, t.mt))],
         onChanged: (s) {
@@ -285,7 +292,7 @@ class _BodyState extends State<_Body> {
             toastAction('Started again: a new ${t.mt.group == 'read' ? 'read' : t.mt.group == 'play' ? 'play-through' : 'watch'}. The last one is kept.', 'Undo', () => st.undo());
           }
         },
-      ),
+      )),
       if (cats.isNotEmpty) ...[
         const SizedBox(height: 8),
         Row(children: [
@@ -375,7 +382,12 @@ class _BodyState extends State<_Body> {
     final word = t.mt.group == 'read' ? 'read' : t.mt.group == 'play' ? 'played' : 'watched';
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       _label('Dates'),
-      Row(children: [date('Started', t.start, 'start'), const SizedBox(width: 8), date('Finished', t.end, 'end')]),
+      if (isPhone) ...[
+        Row(children: [date('Started', t.start, 'start')]),
+        const SizedBox(height: 6),
+        Row(children: [date('Finished', t.end, 'end')]),
+      ] else
+        Row(children: [date('Started', t.start, 'start'), const SizedBox(width: 8), date('Finished', t.end, 'end')]),
       const SizedBox(height: 6),
       Text(t.timesDone == 0 ? 'Not $word yet' : '${t.mt.verb == 'Play' ? 'Finished' : '${word[0].toUpperCase()}${word.substring(1)}'} ${t.timesDone} ${t.timesDone == 1 ? 'time' : 'times'}',
           style: ts(c: tk.sec)),

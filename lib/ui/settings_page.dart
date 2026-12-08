@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -17,6 +18,9 @@ import '../core/net.dart';
 import '../core/paths.dart';
 import '../core/settings.dart';
 import '../core/store.dart';
+import '../core/platform.dart';
+import '../core/sync.dart';
+import '../core/sync_service.dart';
 import 'app.dart';
 import 'common.dart' hide FormRow;
 import 'import_page.dart';
@@ -27,6 +31,7 @@ import 'widgets.dart';
 
 const settingsParts = <(String, String, IconData)>[
   ('stats', 'Stats', Icons.insights_outlined),
+  ('sync', 'Sync', Icons.cloud_sync_outlined),
   ('library', 'Library', Icons.video_library_outlined),
   ('lookup', 'Lookup', Icons.travel_explore),
   ('data', 'Backups and import', Icons.import_export),
@@ -92,7 +97,17 @@ class _SettingsPageState extends State<SettingsPage> {
         ]),
       );
 
-  Widget row(String label, Widget child, {String? help}) => Padding(
+  Widget row(String label, Widget child, {String? help}) => isPhone
+      ? Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(label, style: ts(c: tk.sec)),
+            const SizedBox(height: 4),
+            SingleChildScrollView(scrollDirection: Axis.horizontal, child: child),
+            if (help != null) ...[const SizedBox(height: 2), Text(help, style: ts(c: tk.faint, size: 12))],
+          ]),
+        )
+      : Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(children: [
           SizedBox(width: 220, child: Text(label, style: ts(c: tk.sec))),
@@ -109,9 +124,11 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([cfg, Nav.I, Jobs.I]),
+      listenable: Listenable.merge([cfg, Nav.I, Jobs.I, SyncService.I]),
       builder: (context, _) {
         final part = Nav.I.settingsPart;
+        // The phone shows one part at a time (its list of parts is PhoneSettings).
+        if (isPhone) return Container(color: tk.ground, child: _part(part));
         return Container(
           color: tk.ground,
           child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -136,6 +153,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget _part(String part) {
     final (title, desc) = switch (part) {
       'stats' => ('Stats', 'What you\'ve watched, read and played, and a year in review'),
+      'sync' => ('Sync', 'Keeps Vesper the same on your PC and phone through your Google Drive'),
       'library' => ('Library', 'How titles look and behave. Changes apply straight away.'),
       'lookup' => ('Lookup', 'Where Vesper finds covers, descriptions, episodes and release dates'),
       'data' => ('Backups and import', 'Move everything to a new PC or phone, and bring titles in from other sites'),
@@ -144,6 +162,7 @@ class _SettingsPageState extends State<SettingsPage> {
     };
     final body = switch (part) {
       'stats' => const StatsView(),
+      'sync' => _sync(),
       'library' => _library(),
       'lookup' => _lookup(),
       'data' => _data(),
@@ -157,6 +176,81 @@ class _SettingsPageState extends State<SettingsPage> {
             ? Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: body)
             : ListView(padding: const EdgeInsets.fromLTRB(12, 0, 12, 40), children: [ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1000), child: body)]),
       ),
+    ]);
+  }
+
+  // ---------------------------------------------------------------- sync
+
+  bool connecting = false;
+
+  Widget _sync() {
+    final sv = SyncService.I;
+    final pr = sv.prefs;
+    final needClient = !GoogleClient.builtIn;
+    final status = Row(children: [
+      Icon(sv.connected ? Icons.cloud_done_outlined : Icons.cloud_off_outlined, size: 20 * sc, color: sv.connected ? lk.acc : tk.faint),
+      const SizedBox(width: 8),
+      Expanded(child: Text(sv.connected ? 'Connected${pr.account == null ? '' : ' as ${pr.account}'} · ${sv.status()}' : 'Not connected', style: ts(w: FontWeight.w600))),
+    ]);
+    final buttons = Wrap(spacing: 8, runSpacing: 8, children: [
+      if (sv.connected) ...[
+        Btn('Sync now', icon: Icons.sync, onTap: sv.running ? null : () => sv.syncNow(manual: true)),
+        Btn.ghost('Disconnect', onTap: () {
+          sv.disconnect();
+          toast('Sync is off on this device. Nothing was deleted.');
+        }),
+      ] else
+        Btn.primary(connecting ? 'Waiting for the browser…' : 'Connect Google Drive', icon: Icons.cloud_outlined, onTap: connecting || (needClient && pr.clientId.isEmpty) ? null : () async {
+          setState(() => connecting = true);
+          try {
+            await sv.connect();
+            toast('Connected to Google Drive');
+          } catch (e) {
+            toast('$e', ToastKind.error);
+          } finally {
+            if (mounted) setState(() => connecting = false);
+          }
+        }),
+    ]);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _section('Google Drive', 'Only Vesper\'s own hidden Drive folder is used: it can\'t see your other files. Connect it on the PC and on the phone with the same Google account.', [
+        status,
+        const SizedBox(height: 10),
+        buttons,
+        if (sv.running) ...[
+          const SizedBox(height: 10),
+          const SyncProgress(),
+        ],
+        if (pr.lastError != null) ...[
+          const SizedBox(height: 8),
+          Text(pr.lastError!, style: ts(size: 12, c: tk.danger)),
+        ] else if (pr.lastResult.isNotEmpty && sv.connected) ...[
+          const SizedBox(height: 8),
+          Text('Last sync: ${pr.lastResult}', style: ts(size: 12, c: tk.faint)),
+        ],
+        if (sv.connected) ...[
+          const SizedBox(height: 6),
+          row('Check for changes', Seg<int>(value: pr.intervalMin, items: const [(1, 'Every minute'), (5, 'Every 5 min'), (15, 'Every 15 min')], onChanged: (v) {
+            pr.intervalMin = v;
+            sv.save();
+            sv.start(st);
+          })),
+          Text('Changes made here are sent a few seconds after you make them. Covers you picked yourself go too; downloaded covers are fetched again on each device.',
+              style: ts(size: 12, c: tk.faint)),
+        ],
+      ]),
+      if (needClient && !sv.connected)
+        _section('Vesper\'s Google sign-in details', 'This copy of Vesper was built without them. Paste the client ID (and secret, if it has one) of a Google Cloud "Desktop app" OAuth client that has the Drive API switched on.', [
+          _keyBox('Client ID', pr.clientId, (v) {
+            pr.clientId = v.trim();
+            sv.save();
+            setState(() {});
+          }),
+          _keyBox('Client secret', pr.clientSecret, (v) {
+            pr.clientSecret = v.trim();
+            sv.save();
+          }, secret: true),
+        ]),
     ]);
   }
 
@@ -566,4 +660,41 @@ void autoBackupIfDue() {
     }
     return 'Automatic backup saved: ${p.basename(out)}';
   }));
+}
+
+
+/// The sync running now: bar, percentage, time gone and time left.
+class SyncProgress extends StatefulWidget {
+  const SyncProgress({super.key, this.compact = false});
+  final bool compact;
+  @override
+  State<SyncProgress> createState() => _SyncProgressState();
+}
+
+class _SyncProgressState extends State<SyncProgress> {
+  late final Timer _t = Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+  @override
+  void dispose() {
+    _t.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sv = SyncService.I;
+    final f = sv.fraction;
+    final left = sv.timeLeft;
+    final times = '${formatDuration(sv.elapsed)} gone${left == null ? '' : ' · ${formatDuration(left)} left'}';
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
+      if (!widget.compact) Text(sv.detail, style: ts(size: 12, c: tk.sec), overflow: TextOverflow.ellipsis),
+      const SizedBox(height: 4),
+      Row(children: [
+        Expanded(child: Progress(value: f)),
+        const SizedBox(width: 8),
+        Text(f == null ? '…' : '${(f * 100).floor()}%', style: ts(tab: true, w: FontWeight.w600)),
+        const SizedBox(width: 8),
+        Text(times, style: ts(size: 12, c: tk.faint, tab: true)),
+      ]),
+    ]);
+  }
 }

@@ -1,13 +1,13 @@
 # Vesper: product
 
-**Who:** one owner, on a Windows laptop now and an Android phone later.
+**Who:** one owner, on a Windows laptop and an Android phone (Honor Magic V3).
 
 **Purpose:** one place to plan and track everything watched, read and played, kept separate from other tracking sites (nothing is sent to them), working like Mihon / Tachiyomi J2K.
 
 ## Stages
 
 1. **The Windows app** (this release): library, lookups, tracking, lists, franchise, web-novel reader, Upcoming, History with undo, Trash, Stats, imports, backups.
-2. **Sync and the Android app:** Google Drive sync reusing Docket's sync engine (every change is already recorded field by field with a hybrid clock, so devices will swap changes, not databases), and the phone app with a bottom bar (Library, Lists, Upcoming, History, Settings).
+2. **Sync and the Android app (done in 1.2.0):** Google Drive sync reusing Docket's sync engine (every change is already recorded field by field with a hybrid clock, so devices will swap changes, not databases), and the phone app with a bottom bar (Library, Lists, Upcoming, History, Settings).
 
 ## Decisions made with the owner
 
@@ -24,7 +24,7 @@
 
 ## Differences from STANDARDS.md and DESIGN.md
 
-- **The rail** has Library, Lists, Upcoming and History, then Settings, Keys and Log. Appearance (Look) is inside Settings with Stats, as the owner wanted everything else in Settings. On the phone (stage 2) the same five sit in a bottom bar.
+- **The rail** has Library, Lists, Upcoming and History, then Settings, Keys and Log. Appearance (Look) is inside Settings with Stats, as the owner wanted everything else in Settings. On the phone the same five sit in a bottom bar; Trash is inside Settings there.
 - **The rail** shows icon and name side by side (176 px wide), as in Docket, instead of the 64 px icon rail.
 - **Package is a zipped folder** (`Vesper\App\Vesper.exe`), as Flutter's Windows apps need their DLLs beside the program.
 - **Permanent removal:** titles left in Vesper's trash for 30 days are removed from its database (the owner asked for this). No files on disk are deleted; old automatic backups go to the Recycle Bin.

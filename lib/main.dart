@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart' hide Title;
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'core/backup.dart';
@@ -21,6 +22,8 @@ import 'core/query.dart';
 import 'core/samples.dart';
 import 'core/settings.dart';
 import 'core/store.dart';
+import 'core/sync.dart';
+import 'core/sync_service.dart';
 import 'core/win_screen.dart';
 import 'ui/add_dialog.dart';
 import 'ui/app.dart';
@@ -28,6 +31,7 @@ import 'ui/app_icon.dart';
 import 'ui/import_page.dart';
 import 'ui/library_page.dart' show allTab, moveTo, showRandomPick;
 import 'ui/look.dart';
+import 'ui/phone.dart';
 import 'ui/settings_page.dart';
 import 'ui/upcoming_page.dart';
 
@@ -55,7 +59,15 @@ Future<void> main(List<String> args) async {
     }
   }
 
-  AppPaths.I = AppPaths.resolve();
+  if (Platform.isAndroid) {
+    // The phone: the library and settings in the app's own storage; covers in
+    // its folder on the phone's storage.
+    final data = await getApplicationSupportDirectory();
+    final ext = await getExternalStorageDirectory();
+    AppPaths.I = AppPaths.phone(data.path, ext?.path ?? data.path);
+  } else {
+    AppPaths.I = AppPaths.resolve();
+  }
   AppLog.I.init(AppPaths.I.logs);
   AppLog.I.info('Vesper $appVersion starting. Data: ${AppPaths.I.data} · Covers: ${AppPaths.I.cache}');
   _finishDataMove();
@@ -91,12 +103,26 @@ Future<void> main(List<String> args) async {
   if (!AppPaths.I.ensureBig()) {
     AppLog.I.warn('The covers folder ${AppPaths.I.cache} can\'t be reached. Is its drive connected? Covers show as placeholders until it is.');
   }
+  // Sync with Google Drive (VESPER_SYNC_DIR: a plain folder instead, for tests).
+  SyncService.I.load();
+  final syncDir = Platform.environment['VESPER_SYNC_DIR'];
+  if (syncDir != null && syncDir.isNotEmpty) SyncService.I.backendOverride = FolderBackend(syncDir);
+  if (!selftest || SyncService.I.backendOverride != null) SyncService.I.start(Store.I);
   if (selftest) {
     addSamples(Store.I);
     final font = double.tryParse(Platform.environment['VESPER_SHOT_FONT'] ?? '');
     if (font != null) Look.I.cur.fontSize = font;
   }
   Nav.I.tab = S.all.contains(Settings.I.lastTab) || Settings.I.lastTab == allTab ? Settings.I.lastTab : S.progress;
+
+  if (isPhone && !Platform.isAndroid) {
+    // The phone app on a computer (for tests): a phone-shaped window.
+    await windowManager.ensureInitialized();
+    await windowManager.waitUntilReadyToShow(
+        WindowOptions(size: Size(412, double.tryParse(Platform.environment['VESPER_PHONE_H'] ?? '') ?? 892), title: 'Vesper (phone)', backgroundColor: Look.I.t.ground), () async {
+      await windowManager.show();
+    });
+  }
 
   if (isDesktop) {
     await windowManager.ensureInitialized();
@@ -130,14 +156,14 @@ Future<void> main(List<String> args) async {
     });
   });
 
-  runApp(RepaintBoundary(key: _shotKey, child: const ExcludeSemantics(child: VesperApp())));
+  runApp(RepaintBoundary(key: _shotKey, child: ExcludeSemantics(child: isPhone ? const PhoneApp() : const VesperApp())));
 
   WidgetsBinding.instance.addPostFrameCallback((_) async {
     if (selftest) {
-      await _runSelftest();
+      await (isPhone ? _runPhoneSelftest() : _runSelftest());
       return;
     }
-    AppIcon.I.start();
+    if (!isPhone) AppIcon.I.start();
     if (!safeMode) {
       // Release dates once a day; a backup when one is due.
       Timer(const Duration(seconds: 20), () {
@@ -333,7 +359,7 @@ Future<void> _runSelftest() async {
     nav.go(PageId.trash);
     await _screenshot('trash');
     s.restore(s.title(gone.id)!);
-    for (final part in ['stats', 'library', 'lookup', 'data', 'storage', 'look']) {
+    for (final part in ['stats', 'sync', 'library', 'lookup', 'data', 'storage', 'look']) {
       nav.openSettings(part);
       await _screenshot('settings-$part');
     }
@@ -361,6 +387,82 @@ Future<void> _runSelftest() async {
   } catch (e, stack) {
     check(false, 'self-test crashed: $e');
     AppLog.I.error('Self-test crashed', e, stack);
+  }
+  final report = '${ok ? 'SELFTEST PASSED' : 'SELFTEST FAILED'}\n$out\n--- log ---\n${AppLog.I.lines.join('\n')}';
+  File(p.join(AppPaths.I.logs, 'selftest.txt')).writeAsStringSync(report);
+  await AppLog.I.flush();
+  try {
+    Store.I.close();
+  } catch (_) {}
+  exit(ok ? 0 : 1);
+}
+
+/// The phone app's self-test: every screen at phone size, and a sync through a folder.
+Future<void> _runPhoneSelftest() async {
+  var ok = true;
+  final out = StringBuffer();
+  void check(bool c, String what) {
+    out.writeln('${c ? 'OK  ' : 'FAIL'} $what');
+    if (!c) ok = false;
+  }
+
+  final s = Store.I;
+  final nav = Nav.I;
+  try {
+    check(s.titles.length >= 18, 'sample titles made (${s.titles.length})');
+    final fr = s.titles.firstWhere((t) => t.name.startsWith('Frieren'));
+    nav.openTab(allTab);
+    await _screenshot('phone-all');
+    nav.openTab(S.progress);
+    await _screenshot('phone-library');
+    nav.openTab(S.planned);
+    Settings.I.display = 'compact';
+    Settings.I.changed();
+    await _screenshot('phone-planned-compact');
+    Settings.I.display = 'list';
+    Settings.I.changed();
+    await _screenshot('phone-planned-list');
+    Settings.I.display = 'grid';
+    Settings.I.changed();
+    nav.openTitle(fr.id);
+    await _screenshot('phone-title');
+    nav.closeTitle();
+    nav.go(PageId.lists);
+    nav.list = null;
+    nav.changed();
+    await _screenshot('phone-lists');
+    nav.openList(s.lists.firstWhere((l) => l.ranked).id);
+    await _screenshot('phone-list');
+    nav.go(PageId.upcoming);
+    await _screenshot('phone-upcoming');
+    nav.go(PageId.history);
+    await _screenshot('phone-history');
+    nav.go(PageId.settings);
+    nav.settingsPart = '';
+    nav.changed();
+    await _screenshot('phone-settings');
+    for (final part in ['sync', 'stats', 'library', 'lookup', 'data', 'look']) {
+      nav.openSettings(part);
+      await _screenshot('phone-settings-$part');
+    }
+    nav.go(PageId.library);
+    final ctx = navKey.currentContext;
+    if (ctx != null && ctx.mounted) {
+      unawaited(showAddDialog(ctx, status: S.planned));
+      await _screenshot('phone-add');
+      navKey.currentState?.pop();
+    }
+
+    // Sync to a folder (VESPER_SYNC_DIR, as in CI): everything goes up.
+    final sv = SyncService.I;
+    if (sv.backendOverride != null) {
+      await sv.syncNow();
+      check(sv.prefs.lastError == null && SyncEngine(s).unsent == 0, 'sync sends every change (${sv.prefs.lastResult}${sv.prefs.lastError ?? ''})');
+    }
+    check(AppLog.I.errorCount == 0, 'no errors while drawing every phone screen (${AppLog.I.errorCount})');
+  } catch (e, stack) {
+    check(false, 'phone self-test crashed: $e');
+    AppLog.I.error('Phone self-test crashed', e, stack);
   }
   final report = '${ok ? 'SELFTEST PASSED' : 'SELFTEST FAILED'}\n$out\n--- log ---\n${AppLog.I.lines.join('\n')}';
   File(p.join(AppPaths.I.logs, 'selftest.txt')).writeAsStringSync(report);

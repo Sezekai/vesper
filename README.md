@@ -2,7 +2,7 @@
 
 Plan and track everything you watch, read and play: films, TV, anime, manga, light novels, web novels, books, comics and games, in one library that works like Mihon (Tachiyomi): status tabs, your own categories, covers, progress, ratings and a full history with undo.
 
-Vesper runs on Windows now. The Android app and sync through your Google Drive (the same way Docket syncs) come in stage 2.
+Vesper runs on Windows and Android, and keeps the two the same through your Google Drive (the same way Docket syncs).
 
 ## Install and update
 
@@ -13,6 +13,20 @@ Vesper runs on Windows now. The Android app and sync through your Google Drive (
 To update, replace the `App` folder with the new one. Your library and settings live outside it and stay.
 
 The in-app browser (for looking things up by hand and reading web novels) uses Microsoft Edge WebView2, which Windows 10 and 11 already have.
+
+**On the phone:** download `Vesper-vX.Y.Z-android.apk` from the same release on the phone, open it and allow installing from your browser if Android asks. Each new APK installs over the old one and keeps the phone's library.
+
+## Sync between the PC and the phone
+
+Settings → Sync → **Connect Google Drive** on each device, with the same Google account. Vesper signs in in the browser and asks only for its own hidden Drive folder, so it can't see any of your other files.
+
+After that, every change (adding, progress, ratings, moving between tabs and categories, lists, notes, the trash) is sent a few seconds after you make it, and each device checks for the other's changes every few minutes, when the phone app comes back to the front, and when you press Sync now. The two devices don't need to be on at the same time or on the same Wi-Fi. Changes merge field by field, so editing different things on each device never clashes; if both change the same thing, the later change wins. Covers you picked yourself go across too; downloaded covers are fetched again on each device.
+
+Vesper can share Docket's Google project: its files in the hidden folder all start with `vesper.`, so the two apps never mix.
+
+### The phone app
+
+The bar along the bottom has **Library, Lists, Upcoming, History and Settings**. The Library has the same tabs (swipe them sideways), types, categories, search, filters and sorts as the PC. Tap a cover to open the title; hold it for the quick actions (one more episode, move to another tab or category, add to a list, select several). The + button adds a title. Settings has the same parts as on the PC, plus the Trash. Back closes the open title, then the list or settings part, then returns to the Library.
 
 ## First steps
 
@@ -104,5 +118,12 @@ Settings → Backups and import:
 | Mouse back / forward | Back / forward |
 
 ## Building (for the developer)
+
+Stage 2 secrets (Settings → Secrets and variables → Actions on the repo):
+
+- `VESPER_GOOGLE_ID` and `VESPER_GOOGLE_SECRET`: a Google Cloud OAuth client of the "Desktop app" type with the Google Drive API switched on (Docket's client works). Without them the app asks for a client ID in Settings → Sync.
+- `VESPER_KEYSTORE_B64` (the keystore file as base64), `VESPER_KEYSTORE_PASSWORD`, and `VESPER_KEY_ALIAS` if the key isn't called `vesper` (Docket's key is called `docket`). Without them the APK is test-built but not released, because an APK signed with a throwaway key couldn't be updated later.
+
+`VESPER_PHONE=1` runs the phone layout in a phone-sized window on a PC (the CI self-test does this too), and `VESPER_SYNC_DIR` syncs through a plain folder instead of Google Drive.
 
 Flutter 3.50, Dart 3.14. `flutter test` runs the unit tests (`VESPER_LIVE=1 flutter test test/lookup_live_test.dart` also tries the real lookups). `flutter build windows` builds; `Vesper.exe --selftest` with `VESPER_ROOT` and `VESPER_DATA` set runs the packaged self-test, which makes a sample library, goes through every screen and saves screenshots to the logs folder. GitHub Actions does all of this on every push to `main` and publishes the release named after the version in `pubspec.yaml`.

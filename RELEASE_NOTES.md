@@ -1,3 +1,9 @@
+Vesper 1.2.0
+
+- **The Android app.** The same library on the phone, with a bar along the bottom: Library, Lists, Upcoming, History and Settings. Tap a cover to open it, hold it for the quick actions, and use + to add a title.
+- **Sync through Google Drive.** Settings → Sync → Connect Google Drive on the PC and on the phone (same Google account). Changes go across a few seconds after you make them and merge field by field, so nothing is overwritten. Covers you picked yourself go across too. A sync shows a bar, the percentage, the time gone and the time left.
+- Titles emptied from the trash on one device go on the other too.
+
 Vesper 1.1.1
 
 - The Library has space at the top and both sides again, and the status headings, category names and covers all start from the same line.

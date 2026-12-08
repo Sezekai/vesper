@@ -27,6 +27,9 @@ class Settings extends ChangeNotifier {
   String display = 'grid';
   double coverWidth = 150;
 
+  /// Covers across on the phone.
+  int phoneCols = 3;
+
   /// 'rounded' or 'square' covers.
   bool coverBadges = true;
   bool showProgressBar = true;
@@ -87,6 +90,7 @@ class Settings extends ChangeNotifier {
       adultResults = m['adultResults'] == true;
       display = m['display'] as String? ?? display;
       coverWidth = ((m['coverWidth'] as num?)?.toDouble() ?? coverWidth).clamp(90, 320);
+      phoneCols = ((m['phoneCols'] as num?)?.toInt() ?? phoneCols).clamp(2, 5);
       coverBadges = m['coverBadges'] as bool? ?? coverBadges;
       showProgressBar = m['showProgressBar'] as bool? ?? showProgressBar;
       offerComplete = m['offerComplete'] as bool? ?? offerComplete;
@@ -130,6 +134,7 @@ class Settings extends ChangeNotifier {
           'adultResults': adultResults,
           'display': display,
           'coverWidth': coverWidth,
+          'phoneCols': phoneCols,
           'coverBadges': coverBadges,
           'showProgressBar': showProgressBar,
           'offerComplete': offerComplete,
@@ -162,6 +167,7 @@ class Settings extends ChangeNotifier {
     adultResults = false;
     display = 'grid';
     coverWidth = 150;
+    phoneCols = 3;
     coverBadges = true;
     showProgressBar = true;
     offerComplete = true;

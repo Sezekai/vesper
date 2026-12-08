@@ -315,42 +315,45 @@ class PresetsButton extends StatelessWidget {
     return ListenableBuilder(
       listenable: Store.I,
       builder: (context, _) {
-        final ps = st.presets.toList()..sort((a, b) => a.order.compareTo(b.order));
         return Builder(
-          builder: (bctx) => IconBtn(Icons.bookmarks_outlined, tooltip: 'Presets', onTap: () async {
-            final r = await popupAt<String>(
-              bctx,
-              (c) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Padding(padding: const EdgeInsets.fromLTRB(10, 8, 10, 4), child: Text('Presets', style: ts(w: FontWeight.w700))),
-                if (ps.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-                    child: Text('None yet. Set up filters and a sort, then "Save as preset" in the Filter panel.', style: ts(c: tk.faint, size: 12)),
-                  ),
-                for (final p in ps)
-                  MenuRow(p.name,
-                      icon: Icons.bookmark_outline,
-                      onTap: () => Navigator.pop(c, p.id),
-                      trailing: IconBtn(Icons.close, size: 14, tooltip: 'Delete preset', onTap: () => Navigator.pop(c, 'del:${p.id}'))),
-              ]),
-              width: 280,
-            );
-            if (r == null) return;
-            if (r.startsWith('del:')) {
-              final p = st.get(T.preset, r.substring(4));
-              if (p != null) {
-                st.delete(p);
-                toastAction('Preset deleted', 'Undo', () => st.undo());
-              }
-              return;
-            }
-            final p = st.get(T.preset, r) as Preset?;
-            if (p != null) onPick(ViewSpec.fromJson(p.view));
-          }),
+          builder: (bctx) => IconBtn(Icons.bookmarks_outlined, tooltip: 'Presets', onTap: () => showPresets(bctx, onPick)),
         );
       },
     );
   }
+}
+
+/// The saved presets in a small pop-up: pick one, or delete one.
+Future<void> showPresets(BuildContext anchor, ValueChanged<ViewSpec> onPick) async {
+  final ps = st.presets.toList()..sort((a, b) => a.order.compareTo(b.order));
+  final r = await popupAt<String>(
+    anchor,
+    (c) => Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Padding(padding: const EdgeInsets.fromLTRB(10, 8, 10, 4), child: Text('Presets', style: ts(w: FontWeight.w700))),
+      if (ps.isEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+          child: Text('None yet. Set up filters and a sort, then "Save as preset" in the Filter panel.', style: ts(c: tk.faint, size: 12)),
+        ),
+      for (final p in ps)
+        MenuRow(p.name,
+            icon: Icons.bookmark_outline,
+            onTap: () => Navigator.pop(c, p.id),
+            trailing: IconBtn(Icons.close, size: 14, tooltip: 'Delete preset', onTap: () => Navigator.pop(c, 'del:${p.id}'))),
+    ]),
+    width: 280,
+  );
+  if (r == null) return;
+  if (r.startsWith('del:')) {
+    final p = st.get(T.preset, r.substring(4));
+    if (p != null) {
+      st.delete(p);
+      toastAction('Preset deleted', 'Undo', () => st.undo());
+    }
+    return;
+  }
+  final p = st.get(T.preset, r) as Preset?;
+  if (p != null) onPick(ViewSpec.fromJson(p.view));
 }
 
 /// The chips under the toolbar showing which filters are on, each with ×.

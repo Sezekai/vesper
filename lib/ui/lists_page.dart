@@ -2,6 +2,7 @@ import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart' hide Title;
 
 import '../core/model.dart';
+import '../core/platform.dart';
 import '../core/settings.dart';
 import '../core/store.dart';
 import 'add_dialog.dart';
@@ -38,6 +39,27 @@ class _ListsPageState extends State<ListsPage> {
       builder: (context, _) {
         final ls = st.lists.toList()..sort((a, b) => a.order.compareTo(b.order));
         var cur = st.list(Nav.I.list);
+        if (isPhone) {
+          // The phone: the lists, or one list over the whole screen.
+          if (cur == null || cur.deleted) return Container(color: tk.panel, child: ls.isEmpty ? _none() : _side(ls, null));
+          return Container(
+            color: tk.ground,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 6, 8, 0),
+                child: Row(children: [
+                  IconBtn(Icons.arrow_back, tooltip: 'All lists', onTap: () {
+                    Nav.I.list = null;
+                    Nav.I.changed();
+                  }),
+                  const SizedBox(width: 4),
+                  Text('Lists', style: ts(c: tk.sec)),
+                ]),
+              ),
+              Expanded(child: _list(cur)),
+            ]),
+          );
+        }
         if (cur == null || cur.deleted) cur = ls.isEmpty ? null : ls.first;
         return Container(
           color: tk.ground,
@@ -116,10 +138,11 @@ class _ListsPageState extends State<ListsPage> {
             },
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.all(10),
-          child: Text('Drag lists to reorder them. Drag a title from the open list onto another list to add it there too.', style: ts(c: tk.faint, size: 11.5)),
-        ),
+        if (!isPhone)
+          Padding(
+            padding: const EdgeInsets.all(10),
+            child: Text('Drag lists to reorder them. Drag a title from the open list onto another list to add it there too.', style: ts(c: tk.faint, size: 11.5)),
+          ),
       ]),
     );
   }
@@ -171,11 +194,11 @@ class _ListsPageState extends State<ListsPage> {
     final done = all.where((t) => t.status == S.completed).length;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 12, 4),
+        padding: EdgeInsets.fromLTRB(16, isPhone ? 4 : 16, 12, 4),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(l.name, style: ts(size: 24, w: FontWeight.w700)),
+              Text(l.name, style: ts(size: isPhone ? 20 : 24, w: FontWeight.w700)),
               const SizedBox(height: 2),
               Text(
                 '${l.ranked ? 'Ranked' : 'Ordered'} · ${all.length} titles${all.isEmpty ? '' : ' · $done finished'}${l.description.isEmpty ? '' : ' · ${l.description}'}',
@@ -185,7 +208,7 @@ class _ListsPageState extends State<ListsPage> {
               ),
             ]),
           ),
-          Builder(builder: (b) => Btn('Add titles', icon: Icons.playlist_add, onTap: () => _addMenu(b, l))),
+          Builder(builder: (b) => isPhone ? IconBtn(Icons.playlist_add, tooltip: 'Add titles', onTap: () => _addMenu(b, l)) : Btn('Add titles', icon: Icons.playlist_add, onTap: () => _addMenu(b, l))),
           const SizedBox(width: 6),
           Builder(builder: (b) => IconBtn(Icons.more_horiz, tooltip: 'List options', onTap: () => _menu(b, l))),
         ]),
@@ -199,13 +222,13 @@ class _ListsPageState extends State<ListsPage> {
         padding: const EdgeInsets.fromLTRB(16, 4, 12, 8),
         child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 8, runSpacing: 8, children: [
           SizedBox(
-            width: 240,
+            width: isPhone ? double.infinity : 240,
             child: Field(controller: search, hint: 'Search this list', icon: Icons.search, onChanged: (_) => setState(() {}), onClear: () => setState(() {})),
           ),
           FilterButton(spec: spec, pool: all, onChanged: (v) => saveView(key, v), showStatus: true),
           SortControls(spec: spec, custom: l.ranked ? 'Rank' : 'List order', onChanged: (v) => saveView(key, v)),
-          PresetsButton(onPick: (v) => saveView(key, v)),
-          Seg<String>(
+          if (!isPhone) PresetsButton(onPick: (v) => saveView(key, v)),
+          if (!isPhone) Seg<String>(
             value: cfg.display,
             items: const [('grid', 'Grid'), ('compact', 'Compact'), ('list', 'List')],
             onChanged: (v) {
@@ -213,8 +236,11 @@ class _ListsPageState extends State<ListsPage> {
               cfg.save();
             },
           ),
-          Btn('Random', icon: Icons.casino_outlined, onTap: () => randomPickFromShown(context)),
-          if (!custom) Text('Sorted, so dragging is off. Pick "${l.ranked ? 'Rank' : 'List order'}" to reorder.', style: ts(c: tk.faint, size: 12)),
+          if (isPhone)
+            IconBtn(Icons.casino_outlined, tooltip: 'Random pick', onTap: () => randomPickFromShown(context))
+          else
+            Btn('Random', icon: Icons.casino_outlined, onTap: () => randomPickFromShown(context)),
+          if (!custom && !isPhone) Text('Sorted, so dragging is off. Pick "${l.ranked ? 'Rank' : 'List order'}" to reorder.', style: ts(c: tk.faint, size: 12)),
         ]),
       ),
       TypeBar(spec: spec, pool: all, onChanged: (v) => saveView(key, v)),

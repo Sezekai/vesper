@@ -41,7 +41,10 @@ jobs:
           Write-Host "Version $v"
 
       - name: Build
-        run: flutter build windows --release --dart-define=VESPER_VERSION=${{ steps.ver.outputs.version }}
+        env:
+          GOOGLE_ID: ${{ secrets.VESPER_GOOGLE_ID }}
+          GOOGLE_SECRET: ${{ secrets.VESPER_GOOGLE_SECRET }}
+        run: flutter build windows --release --dart-define=VESPER_VERSION=${{ steps.ver.outputs.version }} --dart-define=VESPER_GOOGLE_ID=$env:GOOGLE_ID --dart-define=VESPER_GOOGLE_SECRET=$env:GOOGLE_SECRET
 
       - name: Add licences
         shell: pwsh
@@ -71,6 +74,19 @@ jobs:
             Copy-Item $report "selftest-shots\selftest-$w.txt"
             if (-not ((Get-Content $report -First 1) -eq 'SELFTEST PASSED')) { Write-Host "Self-test failed at $w"; exit 1 }
           }
+          # The phone layout (in a phone-sized window), with a sync through a folder.
+          Remove-Item Env:VESPER_SHOT_WIDTH
+          Remove-Item -Recurse -Force (Join-Path $data "*") -ErrorAction SilentlyContinue
+          Remove-Item -Recurse -Force (Join-Path $root "*") -ErrorAction SilentlyContinue
+          $env:VESPER_PHONE = "1"
+          $env:VESPER_SYNC_DIR = Join-Path $env:RUNNER_TEMP "vesper-sync"
+          $p = Start-Process -FilePath "build\windows\x64\runner\Release\Vesper.exe" -ArgumentList "--selftest" -PassThru
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); Write-Host "Phone self-test timed out" }
+          $report = Join-Path $data "logs\selftest.txt"
+          if (Test-Path $report) { Get-Content $report -TotalCount 20 } else { Write-Host "No phone self-test report"; exit 1 }
+          Get-ChildItem (Join-Path $data "logs") -Filter "selftest-*.png" | ForEach-Object { Copy-Item $_.FullName "selftest-shots\" }
+          Copy-Item $report "selftest-shots\selftest-phone.txt"
+          if (-not ((Get-Content $report -First 1) -eq 'SELFTEST PASSED')) { Write-Host "Phone self-test failed"; exit 1 }
 
       - name: Package
         shell: pwsh
@@ -83,14 +99,104 @@ jobs:
           Compress-Archive -Path "selftest-shots\*" -DestinationPath "selftest-screenshots.zip"
           Get-Item "Vesper-v$v-windows.zip" | Format-Table Name, Length
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            Vesper-v${{ steps.ver.outputs.version }}-windows.zip
+            selftest-screenshots.zip
+
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.0
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Read the version
+        id: ver
+        run: |
+          v=$(grep -m1 '^version' pubspec.yaml | sed -E 's/^version *: *([0-9.]+).*/\1/')
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Signing key
+        id: key
+        env:
+          KEY_B64: ${{ secrets.VESPER_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEY_B64" ]; then
+            echo "$KEY_B64" | base64 -d > "$RUNNER_TEMP/vesper.jks"
+            echo "VESPER_KEYSTORE=$RUNNER_TEMP/vesper.jks" >> "$GITHUB_ENV"
+            echo "have=1" >> "$GITHUB_OUTPUT"
+            echo "Signing with Vesper's release key"
+          else
+            # A throwaway key would stop later updates installing over this one,
+            # so no APK is released until the key is added.
+            echo "::warning::The release key isn't set (secrets VESPER_KEYSTORE_B64 and VESPER_KEYSTORE_PASSWORD), so the APK is only test-built, not released."
+            echo "have=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Built even without the key, to check it builds; only a signed one is released.
+      - name: Build the APK (for 64-bit ARM phones, like the Honor Magic V3)
+        env:
+          VESPER_KEYSTORE_PASSWORD: ${{ secrets.VESPER_KEYSTORE_PASSWORD }}
+          VESPER_KEY_ALIAS: ${{ secrets.VESPER_KEY_ALIAS }}
+          GOOGLE_ID: ${{ secrets.VESPER_GOOGLE_ID }}
+          GOOGLE_SECRET: ${{ secrets.VESPER_GOOGLE_SECRET }}
+        run: |
+          flutter build apk --release --target-platform android-arm64 --dart-define=VESPER_VERSION=${{ steps.ver.outputs.version }} \
+            --dart-define=VESPER_GOOGLE_ID="$GOOGLE_ID" --dart-define=VESPER_GOOGLE_SECRET="$GOOGLE_SECRET"
+          cp build/app/outputs/flutter-apk/app-release.apk "Vesper-v${{ steps.ver.outputs.version }}-android.apk"
+          ls -la Vesper-v*-android.apk
+
+      - uses: actions/upload-artifact@v4
+        if: steps.key.outputs.have == '1'
+        with:
+          name: android
+          path: Vesper-v${{ steps.ver.outputs.version }}-android.apk
+
+  release:
+    needs: [windows, android]
+    if: always() && needs.windows.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
       - name: Publish the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
         run: |
-          v="v${{ steps.ver.outputs.version }}"
+          v="v${{ needs.windows.outputs.version }}"
           if gh release view "$v" >/dev/null 2>&1; then
-            echo "$v is already out; raise the version to publish a new one."
+            # Already out: only add files it's missing (like the APK, once the
+            # signing key is added and the build is run again).
+            have=$(gh release view "$v" --json assets -q '.assets[].name')
+            for f in out/*; do
+              n=$(basename "$f")
+              if ! echo "$have" | grep -qx "$n"; then gh release upload "$v" "$f"; echo "Added $n to $v"; fi
+            done
             exit 0
           fi
-          gh release create "$v" "Vesper-$v-windows.zip" selftest-screenshots.zip --title "Vesper $v" --notes-file RELEASE_NOTES.md --target "$GITHUB_SHA"
+          ls -la out
+          gh release create "$v" out/* --title "Vesper $v" --notes-file RELEASE_NOTES.md --target "$GITHUB_SHA"
