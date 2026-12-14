@@ -4,7 +4,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:archive/archive.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' hide Title;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -12,6 +14,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'core/backup.dart';
 import 'core/dates.dart';
+import 'core/file_info.dart';
 import 'core/covers.dart';
 import 'core/jobs.dart';
 import 'core/log.dart';
@@ -28,6 +31,8 @@ import 'core/win_screen.dart';
 import 'ui/add_dialog.dart';
 import 'ui/app.dart';
 import 'ui/app_icon.dart';
+import 'ui/edit_dialog.dart';
+import 'ui/file_add.dart';
 import 'ui/import_page.dart';
 import 'ui/library_page.dart' show allTab, moveTo, showRandomPick;
 import 'ui/look.dart';
@@ -369,6 +374,28 @@ Future<void> _runSelftest() async {
       unawaited(showAddDialog(ctx, status: S.planned));
       await _screenshot('add');
       navKey.currentState?.pop();
+
+      // Adding from files: an EPUB, a PDF and an image, each opened to check.
+      final files = await _sampleFiles();
+      final pdf = await readTitleFile(files[1], pdfCover: pdfFirstPage);
+      check(pdf.coverBytes != null && pdf.coverBytes!.length > 1000, 'a PDF\'s first page becomes its cover (${pdf.coverBytes?.length ?? 0} bytes)');
+      check(pdf.fields['name'] == 'A Sample Book' && (pdf.fields['creators'] as List?)?.first == 'Ada Writer', 'a PDF\'s title and author are read (${pdf.fields})');
+      unawaited(addFromFiles(ctx, files, status: S.planned));
+      await _screenshot('file-epub');
+      navKey.currentState?.pop('skip');
+      await _screenshot('file-pdf');
+      navKey.currentState?.pop('skip');
+      await _screenshot('file-image');
+      final n0 = s.titles.length;
+      await EditDialog.addOpenDraft?.call();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      final got = s.titles.where((t) => t.name == 'Mushishi').firstOrNull;
+      check(s.titles.length == n0 + 1 && got != null && got.release == '2005' && got.status == S.planned && (got.customCover ?? '').startsWith('file:'),
+          'a title read from an image is added with its cover kept (${got?.f})');
+      if (got != null) {
+        s.delete(got);
+        s.purgeTrash(all: true);
+      }
       unawaited(showImport(ctx));
       await _screenshot('import');
       navKey.currentState?.pop();
@@ -451,6 +478,11 @@ Future<void> _runPhoneSelftest() async {
       unawaited(showAddDialog(ctx, status: S.planned));
       await _screenshot('phone-add');
       navKey.currentState?.pop();
+      final files = await _sampleFiles();
+      unawaited(addFromFiles(ctx, [files.first]));
+      await _screenshot('phone-file');
+      navKey.currentState?.pop();
+      await Future<void>.delayed(const Duration(milliseconds: 300));
     }
 
     // Sync to a folder (VESPER_SYNC_DIR, as in CI): everything goes up.
@@ -471,4 +503,38 @@ Future<void> _runPhoneSelftest() async {
     Store.I.close();
   } catch (_) {}
   exit(ok ? 0 : 1);
+}
+
+
+/// Files to add titles from, for the self-test.
+Future<List<String>> _sampleFiles() async {
+  final dir = Directory(p.join(AppPaths.I.cache, 'selftest-files'))..createSync(recursive: true);
+  final icon = (await rootBundle.load('assets/icon.png')).buffer.asUint8List();
+  final a = Archive();
+  void add(String n, List<int> b) => a.addFile(ArchiveFile(n, b.length, b));
+  add('mimetype', utf8.encode('application/epub+zip'));
+  add('META-INF/container.xml', utf8.encode('<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>'));
+  add('OEBPS/content.opf', utf8.encode('<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+      '<dc:title>The Left Hand of Darkness</dc:title><dc:creator>Le Guin, Ursula K.</dc:creator><dc:date>1969-03-01</dc:date><dc:publisher>Ace Books</dc:publisher>'
+      '<dc:subject>Science Fiction</dc:subject><dc:description>&lt;p&gt;An envoy visits a world where people have no fixed sex.&lt;/p&gt;</dc:description></metadata>'
+      '<manifest><item id="c" href="cover.png" media-type="image/png" properties="cover-image"/></manifest></package>'));
+  add('OEBPS/cover.png', icon);
+  final epub = p.join(dir.path, 'left-hand.epub');
+  File(epub).writeAsBytesSync(ZipEncoder().encode(a));
+
+  // A one-page PDF with a coloured block and some text.
+  const content = '0.2 0.5 0.4 rg 40 300 220 400 re f BT /F1 28 Tf 60 620 Td (A Sample Book) Tj ET';
+  final pdf = p.join(dir.path, 'sample.pdf');
+  File(pdf).writeAsStringSync('%PDF-1.4\n'
+      '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n'
+      '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n'
+      '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 750] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n'
+      '4 0 obj << /Length ${content.length} >> stream\n$content\nendstream endobj\n'
+      '5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n'
+      '6 0 obj << /Title (A Sample Book) /Author (Ada Writer) >> endobj\n'
+      'trailer << /Root 1 0 R /Info 6 0 R >>\n%%EOF\n');
+
+  final img = p.join(dir.path, '[Group] Mushishi (2005) [1080p].png');
+  File(img).writeAsBytesSync(icon);
+  return [epub, pdf, img];
 }

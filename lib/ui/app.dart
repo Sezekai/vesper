@@ -17,6 +17,7 @@ import 'add_dialog.dart';
 import 'common.dart';
 import 'look.dart';
 import 'history_page.dart';
+import 'file_add.dart';
 import 'library_page.dart';
 import 'lists_page.dart';
 import 'settings_page.dart';
@@ -489,8 +490,8 @@ class _ShellState extends State<Shell> {
 
   Widget _content(Nav nav) {
     final page = switch (nav.page) {
-      PageId.library => LibraryPage(),
-      PageId.lists => ListsPage(),
+      PageId.library => FileDropArea(status: nav.tab == allTab || nav.tab == S.dropped ? S.planned : nav.tab, child: LibraryPage()),
+      PageId.lists => FileDropArea(listId: nav.list, child: ListsPage()),
       PageId.upcoming => UpcomingPage(),
       PageId.history => HistoryPage(),
       PageId.trash => TrashPage(),

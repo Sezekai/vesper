@@ -1,3 +1,15 @@
+Vesper 1.3.0
+
+- **Add from a file.** In the Add dialog, press From a file… or drop files on it (or straight onto the Library or a list). Vesper reads what it can and opens it for you to check and change before anything is added:
+  - EPUB: title, author, description, genres, release date, publisher and the cover.
+  - PDF: title, author, keywords and page count, with the first page as the cover.
+  - Comic archives (CBZ): series, writer, summary, year and issue count from ComicInfo.xml, with the first page as the cover.
+  - Images: the picture is the cover and the file name is the title (tags like [1080p] and the year are tidied out).
+  - Notes (.txt, .md, .docx, .odt, .rtf, .json, .nfo, web pages, links): labels like "Author:", "Episodes:", "Status:", "Synopsis:", front matter, two-column tables and links are read into the right fields.
+  - Anything else: the title (and author or year) from the file name.
+- When only a name came out of a file, **Find the rest online** searches with it and fills in only what's still empty, keeping your cover.
+- Several files at once are read with a progress bar (percentage, time gone and time left), then shown one by one with Skip and Stop.
+
 Vesper 1.2.1
 
 - Google sign-in is built in on the PC and the phone: Settings → Sync → Connect Google Drive works without pasting a client ID.

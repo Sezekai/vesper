@@ -1,14 +1,19 @@
 import 'dart:async';
 
+import 'package:desktop_drop/desktop_drop.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart' hide Title;
 
+import '../core/file_info.dart';
 import '../core/lookup.dart';
+import '../core/platform.dart';
 import '../core/model.dart';
 import '../core/net.dart';
 import 'app.dart';
 import 'common.dart';
 import 'cover.dart';
 import 'edit_dialog.dart';
+import 'file_add.dart';
 import 'import_page.dart';
 import 'title_panel.dart';
 import 'widgets.dart';
@@ -24,8 +29,17 @@ Future<void> showAddDialog(BuildContext context, {String status = S.planned, Tit
   );
 }
 
+/// Search and pick a result, and hand back its details (for filling in a
+/// title read from a file) instead of adding it.
+Future<Found?> pickOnline(BuildContext context, {String? query, String? media}) => showDialog<Found>(
+      context: context,
+      barrierColor: Colors.black54,
+      builder: (_) => AddDialog(query: query, media: media, pickOnly: true),
+    );
+
 class AddDialog extends StatefulWidget {
-  const AddDialog({super.key, this.status = S.planned, this.rematch, this.preset, this.query, this.media, this.list});
+  const AddDialog({super.key, this.status = S.planned, this.rematch, this.preset, this.query, this.media, this.list, this.pickOnly = false});
+  final bool pickOnly;
   final String? list;
   final String status;
   final Title? rematch;
@@ -37,6 +51,8 @@ class AddDialog extends StatefulWidget {
 }
 
 class _AddDialogState extends State<AddDialog> {
+  bool get _choosing => widget.rematch != null || widget.pickOnly;
+  bool dropping = false;
   late final q = TextEditingController(text: widget.query ?? widget.rematch?.name ?? '');
   late String? media = widget.media ?? widget.rematch?.media ?? cfg.lastAddMedia;
   List<Found> results = [];
@@ -120,21 +136,16 @@ class _AddDialogState extends State<AddDialog> {
       child: SizedBox(
         width: (size.width - 48).clamp(600, 1300),
         height: (size.height - 48).clamp(480, 900),
-        child: Padding(
+        child: _dropArea(
+          Padding(
           padding: const EdgeInsets.all(16),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Row(children: [
-              Text(widget.rematch != null ? 'Match "${widget.rematch!.name}" to a different result' : 'Add a title', style: ts(size: 16, w: FontWeight.w700)),
-              const Spacer(),
-              if (widget.rematch == null) ...[
-                Btn.ghost('Add many at once…', icon: Icons.playlist_add, onTap: () {
-                  Navigator.pop(context);
-                  showBulkAdd(navKey.currentContext!, status: status);
-                }),
-                Btn.ghost('Add by hand', icon: Icons.edit_note, onTap: _byHand),
-              ],
+              Expanded(child: Text(widget.pickOnly ? 'Find the details online' : widget.rematch != null ? 'Match "${widget.rematch!.name}" to a different result' : 'Add a title', style: ts(size: 16, w: FontWeight.w700), overflow: TextOverflow.ellipsis)),
+              if (!_choosing && !isPhone) ..._headerButtons(),
               IconBtn(Icons.close, tooltip: 'Close (Esc)', onTap: () => Navigator.pop(context)),
             ]),
+            if (!_choosing && isPhone) Wrap(children: _headerButtons()),
             const SizedBox(height: 10),
             _searchBar(),
             const SizedBox(height: 10),
@@ -149,7 +160,55 @@ class _AddDialogState extends State<AddDialog> {
             ),
           ]),
         ),
+        ),
       ),
+    );
+  }
+
+  List<Widget> _headerButtons() => [
+        Btn.ghost(isPhone ? 'Many at once' : 'Add many at once…', icon: Icons.playlist_add, onTap: () {
+          Navigator.pop(context);
+          showBulkAdd(navKey.currentContext!, status: status);
+        }),
+        Btn.ghost(isPhone ? 'From a file' : 'From a file…', icon: Icons.upload_file, tooltip: 'Read the details (and cover) from an EPUB, PDF, image, notes and more. You can also drop files here.', onTap: _fromFile),
+        Btn.ghost(isPhone ? 'By hand' : 'Add by hand', icon: Icons.edit_note, onTap: _byHand),
+      ];
+
+  /// Files dropped anywhere on the dialog are read into new titles.
+  Widget _dropArea(Widget child) {
+    if (_choosing || !isDesktop) return child;
+    return DropTarget(
+      onDragEntered: (_) => setState(() => dropping = true),
+      onDragExited: (_) => setState(() => dropping = false),
+      onDragDone: (d) {
+        setState(() => dropping = false);
+        final paths = [for (final f in d.files) f.path];
+        if (paths.isNotEmpty) _fromPaths(paths);
+      },
+      child: Stack(children: [
+        child,
+        if (dropping)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: tk.panel.withValues(alpha: 0.92),
+                  borderRadius: BorderRadius.circular(lk.rPanel),
+                  border: Border.all(color: lk.acc, width: 2),
+                ),
+                child: Center(
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.upload_file, size: 40 * sc, color: lk.acc),
+                    const SizedBox(height: 10),
+                    Text('Drop to add from these files', style: ts(size: 17, w: FontWeight.w700)),
+                    const SizedBox(height: 4),
+                    Text('EPUB, PDF, comic archives, images, notes (.txt, .md, .docx) and more. You check everything before it\'s added.', style: ts(c: tk.sec)),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+      ]),
     );
   }
 
@@ -187,7 +246,7 @@ class _AddDialogState extends State<AddDialog> {
           const SizedBox(height: 8),
           SizedBox(width: 460, child: Text(note!, textAlign: TextAlign.center, style: ts(c: tk.sec))),
           const SizedBox(height: 12),
-          if (widget.rematch == null)
+          if (!_choosing)
             Wrap(spacing: 8, children: [
               Btn('Add by hand', icon: Icons.edit_note, onTap: _byHand),
               Btn('Look it up in the browser', icon: Icons.travel_explore, onTap: _byHandBrowser),
@@ -197,7 +256,13 @@ class _AddDialogState extends State<AddDialog> {
     }
     if (results.isEmpty) {
       return Center(
-        child: Text(searching ? 'Looking…' : 'Type a title and press Enter. Pick a type first for better matches.', style: ts(c: tk.faint)),
+        child: Text(
+          searching
+              ? 'Looking…'
+              : 'Type a title and press Enter. Pick a type first for better matches.${_choosing ? '' : isPhone ? '\n\nOr use From a file to read an EPUB, PDF, image or notes.' : '\n\nOr drop files here (EPUB, PDF, comic archives, images, notes) to read their details and covers.'}',
+          textAlign: TextAlign.center,
+          style: ts(c: tk.faint),
+        ),
       );
     }
     return GridView.builder(
@@ -211,7 +276,12 @@ class _AddDialogState extends State<AddDialog> {
           onTap: () => _pick(f),
           onDoubleTap: () async {
             await _pick(f);
-            if (detail != null && widget.rematch == null) _add();
+            if (detail == null || !mounted) return;
+            if (widget.pickOnly) {
+              Navigator.pop(context, detail);
+            } else if (!_choosing) {
+              _add();
+            }
           },
           child: MouseRegion(
             cursor: SystemMouseCursors.click,
@@ -284,7 +354,7 @@ class _AddDialogState extends State<AddDialog> {
               if (detailError != null) Padding(padding: const EdgeInsets.only(top: 8), child: Text(detailError!, style: ts(c: tk.danger, size: 12))),
               const SizedBox(height: 8),
               Text(f.description.isEmpty ? 'No description.' : f.description, maxLines: 9, overflow: TextOverflow.ellipsis, style: ts(c: tk.sec, size: 12.5)),
-              if (f.seasons.isNotEmpty && widget.rematch == null) ...[
+              if (f.seasons.isNotEmpty && !_choosing) ...[
                 const SizedBox(height: 10),
                 Text('Seasons to add (each is its own title, linked to the others)', style: ts(w: FontWeight.w700, size: 12.5)),
                 const SizedBox(height: 4),
@@ -298,7 +368,7 @@ class _AddDialogState extends State<AddDialog> {
                     title: Text('${s.$2}${s.$3 == null ? '' : ' · ${s.$3} episodes'}${s.$4 == null ? '' : ' · ${s.$4}'}', style: ts(size: 12.5)),
                   ),
               ],
-              if (widget.rematch == null) ...[
+              if (!_choosing) ...[
                 const SizedBox(height: 12),
                 Text('Add to', style: ts(w: FontWeight.w700, size: 12.5)),
                 const SizedBox(height: 6),
@@ -333,7 +403,7 @@ class _AddDialogState extends State<AddDialog> {
           ),
         ),
         const SizedBox(height: 10),
-        if (have != null && widget.rematch == null)
+        if (have != null && !_choosing)
           Padding(
             padding: const EdgeInsets.only(bottom: 6),
             child: Row(children: [
@@ -344,7 +414,9 @@ class _AddDialogState extends State<AddDialog> {
               }),
             ]),
           ),
-        if (widget.rematch != null)
+        if (widget.pickOnly)
+          Btn.primary('Use these details', icon: Icons.check, big: true, onTap: detail == null ? null : () => Navigator.pop(context, detail))
+        else if (_choosing)
           Btn.primary('Use this', icon: Icons.check, big: true, onTap: detail == null ? null : _rematch)
         else
           Btn.primary(
@@ -390,6 +462,23 @@ class _AddDialogState extends State<AddDialog> {
     applyFound(t, detail!, rematch: true);
     Navigator.pop(context);
     toastAction('"${t.name}" now matched to ${detail!.name}', 'Undo', () => st.undo());
+  }
+
+  Future<void> _fromFile() async {
+    final files = await FilePicker.pickFiles(
+      dialogTitle: 'Choose files to add titles from',
+      // Android's picker only knows file types by MIME type, so it shows all files.
+      type: isPhone ? FileType.any : FileType.custom,
+      allowedExtensions: isPhone ? null : titleFileTypes,
+    );
+    final paths = [for (final f in files) ?f.path];
+    if (paths.isEmpty || !mounted) return;
+    _fromPaths(paths);
+  }
+
+  void _fromPaths(List<String> paths) {
+    Navigator.pop(context);
+    addFromFiles(navKey.currentContext!, paths, status: status, category: category, listId: listId, media: media);
   }
 
   Future<void> _byHand() async {

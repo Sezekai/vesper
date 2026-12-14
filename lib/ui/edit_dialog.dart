@@ -2,8 +2,11 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart' hide Title;
 
 import '../core/covers.dart';
+import '../core/file_info.dart';
+import '../core/platform.dart';
 import '../core/model.dart';
 import 'add_dialog.dart';
+import 'app.dart';
 import 'browser.dart';
 import 'common.dart';
 import 'cover.dart';
@@ -14,10 +17,39 @@ import 'widgets.dart';
 Future<void> showEditDialog(BuildContext context, Title t, {bool isNew = false, bool browse = false}) =>
     showDialog<void>(context: context, barrierColor: Colors.black54, builder: (_) => EditDialog(t: t, isNew: isNew, browse: browse));
 
+/// A title read from a file, waiting to be checked and added.
+class FileDraft {
+  FileDraft(this.info, {required this.status, this.category, this.listId, this.index = 1, this.count = 1, this.coverPath});
+  final FileInfo info;
+  String status;
+  String? category;
+  String? listId;
+  final int index;
+  final int count;
+
+  /// The cover to show and keep: the image file, or one taken out of the file.
+  final String? coverPath;
+}
+
+/// Check (and change) what was read from a file, then add it. Returns
+/// 'added', 'skip' or 'stop' (the rest of the files), or null (closed).
+Future<String?> showFileDraft(BuildContext context, FileDraft d) => showDialog<String>(
+      context: context,
+      barrierColor: Colors.black54,
+      barrierDismissible: false,
+      builder: (_) => EditDialog(t: Title('draft', {...d.info.fields, 'media': d.info.fields['media'] ?? 'book'}), draft: d),
+    );
+
 class EditDialog extends StatefulWidget {
-  const EditDialog({super.key, required this.t, this.isNew = false, this.browse = false});
+  const EditDialog({super.key, required this.t, this.isNew = false, this.browse = false, this.draft});
   final Title t;
   final bool isNew;
+
+  /// Adding from a file: nothing is in the library until you press Add.
+  final FileDraft? draft;
+
+  /// Presses Add on the file draft that's open (for the self-test).
+  static Future<void> Function()? addOpenDraft;
 
   /// Open the in-app browser straight away (adding something no source has).
   final bool browse;
@@ -28,7 +60,12 @@ class EditDialog extends StatefulWidget {
 class _EditDialogState extends State<EditDialog> {
   Title get t => widget.t;
   late String media = t.media;
-  late String? cover = t.customCover ?? t.cover;
+  late String? cover = widget.draft?.coverPath ?? t.customCover ?? t.cover;
+  FileDraft? get draft => widget.draft;
+
+  /// Details from a result picked online, under what's in the form.
+  Map<String, Object?> online = {};
+  String? onlineName;
   late String? relStatus = t.releaseStatus;
   late final c = <String, TextEditingController>{
     'name': TextEditingController(text: t.name),
@@ -51,6 +88,13 @@ class _EditDialogState extends State<EditDialog> {
   void initState() {
     super.initState();
     if (widget.browse) WidgetsBinding.instance.addPostFrameCallback((_) => _browse());
+    if (draft != null) EditDialog.addOpenDraft = _save;
+  }
+
+  @override
+  void dispose() {
+    if (EditDialog.addOpenDraft == _save) EditDialog.addOpenDraft = null;
+    super.dispose();
   }
 
   Future<void> _browse() async {
@@ -94,6 +138,7 @@ class _EditDialogState extends State<EditDialog> {
     };
     var read = c['readUrl']!.text.trim();
     if (read.isNotEmpty && !read.startsWith('http')) read = 'https://$read';
+    if (draft != null) return _addDraft(fields, read);
     final changed = <String, Object?>{};
     for (final e in fields.entries) {
       final before = t.f[e.key];
@@ -129,7 +174,150 @@ class _EditDialogState extends State<EditDialog> {
     toast(widget.isNew ? 'Added "$name"' : 'Saved');
   }
 
-  Widget _f(String key, String label, {String hint = '', int lines = 1, double? width}) => Padding(
+  Future<void> _addDraft(Map<String, Object?> fields, String read) async {
+    final d = draft!;
+    final name = fields['name'] as String;
+    final add = <String, Object?>{
+      ...online,
+      if (d.info.fields['language'] != null) 'language': d.info.fields['language'],
+      for (final e in fields.entries)
+        if (e.value != null && !(e.value is String && (e.value as String).isEmpty) && !(e.value is List && (e.value as List).isEmpty)) e.key: e.value,
+      if (read.isNotEmpty) 'readUrl': read,
+    };
+    // Online details you changed here count as yours.
+    if (online.isNotEmpty) {
+      add['edited'] = [
+        for (final e in fields.entries)
+          if (online.containsKey(e.key) && '${online[e.key] is List ? (online[e.key] as List).join('|') : online[e.key]}' != '${e.value is List ? (e.value as List).join('|') : e.value}') e.key
+      ];
+    }
+    final cv = cover;
+    if (cv != null && cv != online['cover']) {
+      try {
+        add['customCover'] = Covers.isLocal(cv) ? cv : await Covers.I.keep(file: Covers.isPath(cv) ? cv : null, url: Covers.isPath(cv) ? null : cv, name: name);
+      } catch (_) {
+        if (!Covers.isPath(cv)) add['customCover'] = cv;
+      }
+    } else if (cv == null) {
+      add.remove('cover');
+    }
+    final id = st.addTitle(add, status: d.status, category: d.category);
+    final l = st.list(d.listId);
+    if (l != null) st.addToList(l, [id]);
+    if (!mounted) return;
+    Navigator.pop(context, 'added');
+    if (d.count == 1) Nav.I.openTitle(id);
+    toastAction('Added "$name" to ${S.tabName(d.status)}', 'Undo', () => st.undo());
+  }
+
+  /// Search online with the name and fill in whatever the form doesn't have yet.
+  Future<void> _findOnline() async {
+    final f = await pickOnline(context, query: c['name']!.text.trim(), media: media);
+    if (f == null || !mounted) return;
+    setState(() {
+      online = f.toFields();
+      onlineName = f.name;
+      media = f.media;
+      relStatus ??= f.releaseStatus;
+      cover ??= f.cover;
+      void fill(String k, String? v) {
+        if (v != null && v.trim().isNotEmpty && c[k]!.text.trim().isEmpty) c[k]!.text = v;
+      }
+
+      fill('altNames', f.altNames.join('; '));
+      fill('description', f.description);
+      fill('genres', f.genres.join(', '));
+      fill('release', f.release);
+      fill('total', f.total?.toString());
+      fill('volumes', f.volumes?.toString());
+      fill('runtime', f.runtime?.toString());
+      fill('creators', f.creators.join(', '));
+      fill('studios', f.studios.join(', '));
+      fill('platforms', f.platforms.join(', '));
+      fill('score', f.score?.toString());
+      fill('sourceUrl', f.url);
+    });
+  }
+
+  Widget _draftBanner() {
+    final d = draft!;
+    final i = d.info;
+    const first = ['title', 'author', 'year'];
+    final order = [...first.where(i.found.contains), ...i.found.where((f) => !first.contains(f))];
+    final what = order.isEmpty ? 'only its name' : order.join(', ');
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+      decoration: BoxDecoration(color: lk.tint(tk.panel, 0.08), borderRadius: BorderRadius.circular(lk.rControl), border: Border.all(color: tk.line2)),
+      child: Flex(direction: isPhone ? Axis.vertical : Axis.horizontal, crossAxisAlignment: isPhone ? CrossAxisAlignment.start : CrossAxisAlignment.center, children: [
+        if (!isPhone) ...[Icon(Icons.description_outlined, color: lk.acc, size: 20 * sc), const SizedBox(width: 10)],
+        Flexible(
+          fit: isPhone ? FlexFit.loose : FlexFit.tight,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${i.kind}: ${i.fileName}', style: ts(w: FontWeight.w600), overflow: TextOverflow.ellipsis),
+            const SizedBox(height: 2),
+            Text(
+              onlineName != null
+                  ? 'Read from the file: $what. The gaps were filled from "$onlineName" online. Check it, change anything, then add.'
+                  : i.onlyName
+                      ? 'Only $what came from this file. Find the rest online, or fill it in yourself.'
+                      : 'Read from the file: $what. Check it, change anything, then add.',
+              style: ts(size: 12.5, c: tk.sec),
+            ),
+          ]),
+        ),
+        const SizedBox(width: 8, height: 8),
+        Btn(onlineName == null ? 'Find the rest online…' : 'Pick another…', icon: Icons.travel_explore, onTap: _findOnline),
+      ]),
+    );
+  }
+
+  Widget _draftTarget() {
+    final d = draft!;
+    final cats = st.categoriesOf(d.status);
+    final ls = st.lists.toList();
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Text('Add to', style: ts(c: tk.sec)),
+        Drop<String>(
+          value: d.status,
+          items: [for (final s in S.all) (s, S.tabName(s))],
+          onChanged: (v) => setState(() {
+            d.status = v;
+            d.category = st.defaultCategory(v);
+          }),
+        ),
+        if (cats.isNotEmpty)
+          Drop<String>(
+            value: d.category ?? '',
+            prefix: 'Category: ',
+            items: [('', 'No category'), for (final x in cats) (x.id, x.name)],
+            onChanged: (v) => setState(() => d.category = v.isEmpty ? null : v),
+          ),
+        if (ls.isNotEmpty)
+          Drop<String>(
+            value: d.listId ?? '',
+            prefix: 'List: ',
+            items: [('', 'No list'), for (final l in ls) (l.id, l.name)],
+            onChanged: (v) => setState(() => d.listId = v.isEmpty ? null : v),
+          ),
+      ]),
+    );
+  }
+
+  Widget _f(String key, String label, {String hint = '', int lines = 1, double? width}) => isPhone
+      ? Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(label, style: ts(c: tk.sec, size: 12.5)),
+            const SizedBox(height: 3),
+            lines > 1
+                ? TextField(controller: c[key], maxLines: lines, minLines: 3, style: ts(), decoration: fieldDeco(hint: hint))
+                : Field(controller: c[key], hint: hint),
+          ]),
+        )
+      : Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(crossAxisAlignment: lines > 1 ? CrossAxisAlignment.start : CrossAxisAlignment.center, children: [
           SizedBox(width: 150, child: Padding(padding: EdgeInsets.only(top: lines > 1 ? 8 : 0), child: Text(label, style: ts(c: tk.sec)))),
@@ -153,19 +341,14 @@ class _EditDialogState extends State<EditDialog> {
   @override
   Widget build(BuildContext context) {
     final m = mediaOf(media);
-    return AppDialog(
-      title: widget.isNew ? 'Add by hand' : 'Edit "${t.name}"',
-      width: 900,
-      body: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.72),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Column(children: [
-            SizedBox(width: 150, height: 225, child: CoverImage(cover ?? '', name: c['name']!.text, media: media)),
+    final d = draft;
+    final coverCol = Column(children: [
+            SizedBox(width: isPhone ? 110 : 150, height: isPhone ? 165 : 225, child: CoverImage(cover ?? '', name: c['name']!.text, media: media)),
             const SizedBox(height: 8),
             SizedBox(width: 150, child: Btn('Choose cover…', icon: Icons.image_outlined, onTap: _chooseCover)),
             const SizedBox(height: 6),
             SizedBox(width: 150, child: Btn('Look it up…', icon: Icons.travel_explore, tooltip: 'Search Google or NovelUpdates in Vesper\'s browser and pick the cover and details', onTap: _browse)),
-            if (t.source == null && !widget.isNew) ...[
+            if (t.source == null && !widget.isNew && draft == null) ...[
               const SizedBox(height: 6),
               SizedBox(
                 width: 150,
@@ -175,16 +358,13 @@ class _EditDialogState extends State<EditDialog> {
                 }),
               ),
             ],
-          ]),
-          const SizedBox(width: 18),
-          Expanded(
-            child: SingleChildScrollView(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          ]);
+    final fieldsCol = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 _f('name', 'Title'),
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(children: [
-                    SizedBox(width: 150, child: Text('Type', style: ts(c: tk.sec))),
+                  child: Wrap(spacing: 0, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                    SizedBox(width: isPhone ? 50 : 150, child: Text('Type', style: ts(c: tk.sec))),
                     Drop<String>(value: media, items: [for (final x in mediaTypes) (x.id, x.name)], onChanged: (v) => setState(() => media = v)),
                     const SizedBox(width: 16),
                     Text('Release', style: ts(c: tk.sec)),
@@ -209,19 +389,51 @@ class _EditDialogState extends State<EditDialog> {
                 _f('score', 'Public rating', hint: '0–100', width: 220),
                 _f('readUrl', 'Reading link', hint: 'Where you read it online (Read opens it in Vesper)'),
                 _f('sourceUrl', 'Info page', hint: 'A page about it (NovelUpdates, Wikipedia…)'),
+    ]);
+    return AppDialog(
+      title: d != null ? 'Add from a file${d.count > 1 ? ' · ${d.index} of ${d.count}' : ''}' : widget.isNew ? 'Add by hand' : 'Edit "${t.name}"',
+      width: 900,
+      body: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * (isPhone ? 0.78 : 0.72)),
+        child: isPhone
+            ? SingleChildScrollView(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  if (d != null) _draftBanner(),
+                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [coverCol]),
+                  const SizedBox(height: 10),
+                  fieldsCol,
+                  if (d != null) _draftTarget(),
+                ]),
+              )
+            : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                if (d != null) _draftBanner(),
+                Flexible(
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    coverCol,
+                    const SizedBox(width: 18),
+                    Expanded(child: SingleChildScrollView(child: fieldsCol)),
+                  ]),
+                ),
+                if (d != null) _draftTarget(),
               ]),
-            ),
-          ),
-        ]),
       ),
       actions: [
-        if (widget.isNew)
-          Btn('Remove', kind: BtnKind.dangerGhost, onTap: () {
-            st.delete(t);
-            Navigator.pop(context);
-          }),
-        Btn('Cancel', onTap: () => Navigator.pop(context)),
-        Btn.primary('Save', onTap: _save),
+        if (d != null) ...[
+          if (d.count > 1) ...[
+            Btn.ghost('Stop', tooltip: 'Don\'t add the rest of the files', onTap: () => Navigator.pop(context, 'stop')),
+            Btn('Skip this one', onTap: () => Navigator.pop(context, 'skip')),
+          ] else
+            Btn('Cancel', onTap: () => Navigator.pop(context)),
+          Btn.primary('Add to ${S.tabName(d.status)}', icon: Icons.add, onTap: _save),
+        ] else ...[
+          if (widget.isNew)
+            Btn('Remove', kind: BtnKind.dangerGhost, onTap: () {
+              st.delete(t);
+              Navigator.pop(context);
+            }),
+          Btn('Cancel', onTap: () => Navigator.pop(context)),
+          Btn.primary('Save', onTap: _save),
+        ],
       ],
     );
   }

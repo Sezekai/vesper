@@ -26,10 +26,15 @@ class Covers {
 
   static bool isLocal(String ref) => ref.startsWith('file:');
 
+  /// A plain file path (not a URL or a kept cover).
+  static bool isPath(String ref) => !ref.startsWith('http') && !isLocal(ref) && p.isAbsolute(ref);
+
   /// The file for a cover reference: a URL (cached) or `file:<name>` (your own).
   String? cachedPath(String ref) {
     if (ref.isEmpty) return null;
     if (isLocal(ref)) return p.join(AppPaths.I.myCovers, ref.substring(5));
+    // A file not kept yet (a cover read from a file, before the title is added).
+    if (isPath(ref)) return ref;
     return _known[ref] ?? _pathFor(ref);
   }
 
@@ -46,7 +51,7 @@ class Covers {
     final path = cachedPath(ref)!;
     final f = File(path);
     if (f.existsSync()) return Future.value(f);
-    if (isLocal(ref)) return Future.value(null);
+    if (isLocal(ref) || isPath(ref)) return Future.value(null);
     return _inFlight[ref] ??= _download(ref, f).whenComplete(() {
       _inFlight.remove(ref);
     });

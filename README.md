@@ -16,6 +16,22 @@ The in-app browser (for looking things up by hand and reading web novels) uses M
 
 **On the phone:** download `Vesper-vX.Y.Z-android.apk` from the same release on the phone, open it and allow installing from your browser if Android asks. Each new APK installs over the old one and keeps the phone's library.
 
+## Adding from a file
+
+In the Add dialog press **From a file…**, or drop files on the dialog, the Library or a list (on the PC). Vesper reads the file and opens what it found for you to check; nothing is added until you press Add.
+
+| File | What's read |
+|---|---|
+| EPUB | Title, other titles, author, description, genres, release date, publisher, language, cover |
+| PDF | Title, author, keywords, page count; the first page becomes the cover |
+| CBZ / ZIP | ComicInfo.xml (series, writer, summary, year, issues, manga or not); the first page is the cover |
+| Images | The picture is the cover; the file name is the title |
+| .txt, .md, .docx, .odt, .rtf, .json, .nfo | Labelled notes ("Author: …", "Episodes: 24", "Status: ongoing", "Synopsis:" …), YAML front matter, two-column tables, links; the first line or # heading is the title if nothing is labelled |
+| Web pages, .url | Title, description and picture from the page's tags; the link |
+| Videos and anything else | The title (and year) from the file name |
+
+If only the name came out, **Find the rest online** searches with it and fills in what's still empty (your cover stays). Drop several files and they're read with a progress bar, then shown one at a time with **Skip this one** and **Stop**.
+
 ## Sync between the PC and the phone
 
 Settings → Sync → **Connect Google Drive** on each device, with the same Google account. Vesper signs in in the browser and asks only for its own hidden Drive folder, so it can't see any of your other files.
