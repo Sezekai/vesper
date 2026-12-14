@@ -1,3 +1,7 @@
+Vesper 1.4.1
+
+- New logo: the line under the stars is gone and the two stars sit in the middle (app icon, taskbar, phone icon and the logo in the app).
+
 Vesper 1.4.0
 
 - **Series.** A light novel's volumes, a book series' books and a show's seasons can each be their own title, with their own status, rating, dates and cover, and share a series page.

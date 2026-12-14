@@ -603,8 +603,8 @@ class VesperLogo extends StatelessWidget {
 }
 
 /// The logo, drawn in the current accent: a rounded square in the accent with
-/// the evening star on it (a four-pointed star and a small companion star)
-/// above a thin horizon.
+/// the evening star on it (a four-pointed star and a small companion star),
+/// the two together centred.
 class LogoPainter extends CustomPainter {
   LogoPainter(this.accent);
   final List<Color> accent;
@@ -626,9 +626,8 @@ class LogoPainter extends CustomPainter {
     c.drawRRect(RRect.fromRectAndRadius(rect, Radius.circular(s * 0.225)),
         Paint()..shader = LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: cols).createShader(rect));
     const ink = Color(0xFF0B0C0F);
-    c.drawPath(star(s * 0.47, s * 0.47, s * 0.33, 0.16), Paint()..color = ink);
-    c.drawPath(star(s * 0.76, s * 0.25, s * 0.095, 0.2), Paint()..color = ink);
-    c.drawRRect(RRect.fromRectAndRadius(Rect.fromLTRB(s * 0.2, s * 0.835, s * 0.8, s * 0.875), Radius.circular(s * 0.02)), Paint()..color = ink);
+    c.drawPath(star(s * 0.4725, s * 0.5, s * 0.33, 0.16), Paint()..color = ink);
+    c.drawPath(star(s * 0.7625, s * 0.28, s * 0.095, 0.2), Paint()..color = ink);
   }
 
   @override
