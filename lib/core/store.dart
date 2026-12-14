@@ -205,6 +205,87 @@ class Store extends ChangeNotifier {
   Iterable<Preset> get presets => raw(T.preset).values.cast<Preset>().where((n) => !n.deleted);
 
   Title? title(String? id) => id == null ? null : raw(T.title)[id] as Title?;
+
+  // ---------------------------------------------------------------- series
+
+  Iterable<Series> get allSeries => raw(T.series).values.cast<Series>().where((x) => !x.deleted);
+  Series? series(String? id) {
+    final x = id == null ? null : raw(T.series)[id] as Series?;
+    return x == null || x.deleted ? null : x;
+  }
+
+  Series? seriesOf(Title t) => series(t.seriesId);
+
+  /// A series' parts in order (volume, book or season number).
+  List<Title> partsOf(String seriesId) => titles.where((t) => t.seriesId == seriesId).toList()
+    ..sort((a, b) {
+      final c = (a.seriesNo ?? 1e9).compareTo(b.seriesNo ?? 1e9);
+      return c != 0 ? c : a.name.compareTo(b.name);
+    });
+
+  /// What a series shares with its parts (each part can change its own).
+  static const seriesFields = [
+    'name', 'media', 'altNames', 'cover', 'banner', 'description', 'genres', 'release', 'score', 'releaseStatus',
+    'creators', 'studios', 'platforms', 'country', 'language', 'sourceUrl', 'format', 'source', 'sourceId', 'volumes', 'relations',
+  ];
+
+  /// Makes a series out of [t]: the series gets its details and [t] becomes
+  /// its first part ("Name Vol. 1"). Returns the series' id.
+  String startSeries(Title t, {num number = 1}) => batch(() {
+        final base = t.name.replaceFirst(RegExp(r'\s*[:·,-]?\s*(?:vol(?:ume)?\.?|book|season|part)\s*\d+(?:\.\d+)?\s*$', caseSensitive: false), '');
+        final sid = create(T.series, {
+          for (final k in seriesFields)
+            if (t.f[k] != null) k: t.f[k],
+          'name': base,
+          if (t.customCover != null) 'cover': t.customCover,
+        });
+        update(t, {
+          'series': sid,
+          'seriesNo': number,
+          'name': '$base ${partLabel(t.media, number)}',
+          'edited': {...t.strs('edited'), 'name'}.toList(),
+        }, kind: 'series');
+        return sid;
+      });
+
+  /// Adds parts [from]..[to] to a series as new Planned titles, with the
+  /// series' details (change any of them on the part itself).
+  List<String> addParts(String seriesId, int from, int to, {String status = S.planned}) => batch(() {
+        final x = series(seriesId)!;
+        return [
+          for (var i = from; i <= to; i++)
+            addTitle({
+              for (final k in seriesFields)
+                if (x.f[k] != null && !const {'source', 'sourceId', 'relations', 'volumes', 'name'}.contains(k)) k: x.f[k],
+              'name': '${x.name} ${partLabel(x.media, i)}',
+              'series': seriesId,
+              'seriesNo': i,
+            }, status: status),
+        ];
+      });
+
+  /// A series for a looked-up show or book series (found again if it exists).
+  String seriesFor(Map<String, Object?> fields) {
+    for (final x in allSeries) {
+      if (fields['source'] != null && x.source == fields['source'] && x.sourceId == fields['sourceId']) return x.id;
+    }
+    return create(T.series, {for (final k in seriesFields) if (fields[k] != null) k: fields[k]});
+  }
+
+  /// A TV show's seasons in the library (added before there were series).
+  List<Title> seasonsOfShow(String source, String showSourceId) =>
+      titles.where((t) => t.source == source && (t.sourceId ?? '').startsWith('$showSourceId:s')).toList();
+
+  /// Puts a title in a series as part [number].
+  void joinSeries(Title t, String seriesId, num number) => update(t, {'series': seriesId, 'seriesNo': number}, kind: 'series');
+
+  void leaveSeries(Title t) => update(t, {'series': null, 'seriesNo': null}, kind: 'series');
+
+  /// The next free number in a series.
+  int nextPartNo(String seriesId) {
+    final ns = partsOf(seriesId).map((t) => t.seriesNo ?? 0);
+    return ns.isEmpty ? 1 : ns.reduce((a, b) => a > b ? a : b).floor() + 1;
+  }
   MediaCategory? category(String? id) => id == null ? null : raw(T.category)[id] as MediaCategory?;
   MediaList? list(String? id) => id == null ? null : raw(T.list)[id] as MediaList?;
 
@@ -231,6 +312,13 @@ class Store extends ChangeNotifier {
     if (source == null || id == null) return null;
     for (final t in titles) {
       if (t.source == source && t.sourceId == id) return t;
+    }
+    // A series made from it: its first part.
+    for (final x in allSeries) {
+      if (x.source == source && x.sourceId == id) {
+        final parts = partsOf(x.id);
+        if (parts.isNotEmpty) return parts.first;
+      }
     }
     return null;
   }

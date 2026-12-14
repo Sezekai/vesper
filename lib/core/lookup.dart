@@ -256,8 +256,18 @@ class AniList extends Source {
         _ => 'unknown',
       };
 
-  static String pickTitle(Map t) {
-    final english = t['english'] as String?;
+  static String pickTitle(Map t, {List? synonyms}) {
+    var english = t['english'] as String?;
+    // No English title: an English-looking synonym ("The Three Most Beautiful
+    // Girls in School…") beats the romaji.
+    if (english == null && synonyms != null) {
+      for (final s in synonyms) {
+        if (s is String && looksEnglish(s)) {
+          english = s;
+          break;
+        }
+      }
+    }
     final romaji = t['romaji'] as String?;
     final native = t['native'] as String?;
     return switch (Settings.I.titleLanguage) {
@@ -269,7 +279,7 @@ class AniList extends Source {
 
   static Found parse(Map m, {String? wanted}) {
     final t = (m['title'] as Map?) ?? const {};
-    final name = pickTitle(t);
+    final name = pickTitle(t, synonyms: m['synonyms'] as List?);
     final type = m['type'] as String?;
     final format = m['format'] as String?;
     String media;
@@ -281,7 +291,8 @@ class AniList extends Source {
       media = 'manga';
     }
     final alt = <String>{
-      for (final v in [t['english'], t['romaji'], t['native']]) if (v is String && v.isNotEmpty && v != name) v,
+      // Romaji first (it's shown under the title), then the native name.
+      for (final v in [t['romaji'], t['english'], t['native']]) if (v is String && v.isNotEmpty && v != name) v,
       for (final s in (m['synonyms'] as List? ?? const [])) if (s is String && s.isNotEmpty && s != name && RegExp(r'[A-Za-z]').hasMatch(s)) s,
     }.take(8).toList();
     final sd = (m['startDate'] as Map?) ?? const {};
@@ -1132,4 +1143,18 @@ class Lookup {
 
   /// Encodes a [Found] for keeping in memory between screens.
   static String encode(Found f) => jsonEncode(f.toJson());
+}
+
+
+/// English words, not romaji: "The Girl I Saved on the Train" yes,
+/// "Kounai Sandai Bijo no Himo Shitemasu" no.
+bool looksEnglish(String s) {
+  if (!RegExp(r'^[\x20-\x7E\u2018-\u201F\u2013\u2014\u2026]+$').hasMatch(s)) return false;
+  final w = s.toLowerCase().split(RegExp(r"[^a-z']+")).where((x) => x.isNotEmpty).toList();
+  if (w.length < 3) return false;
+  const en = {'the', 'a', 'an', 'of', 'in', 'my', 'to', 'is', 'and', 'with', 'i', 'who', 'that', 'for', 'at', 'me', 'her', 'his', 'be', 'when', 'how', 'was', 'into', 'from', 'school', 'girl', 'girls', 'world', 'life', 'love'};
+  const romaji = {'no', 'wo', 'ga', 'ni', 'wa', 'de', 'desu', 'shite', 'suru', 'kun', 'san', 'chan', 'sama', 'ore', 'boku', 'watashi', 'kanojo', 'imouto', 'onii', 'tensei', 'isekai'};
+  final e = w.where(en.contains).length;
+  final r = w.where(romaji.contains).length;
+  return e >= 2 && e > r;
 }

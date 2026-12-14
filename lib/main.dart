@@ -335,6 +335,24 @@ Future<void> _runSelftest() async {
     await _screenshot('title-popup');
     nav.openTitle(fr.id, wide: true);
     await _screenshot('title-wide');
+
+    // A light novel split into volumes: a series page, and each volume's page.
+    final sw = s.titles.firstWhere((t) => t.name == 'Spice and Wolf');
+    s.update(sw, {'volumes': 4, 'altNames': ['Ookami to Koushinryou', '狼と香辛料']});
+    final swSeries = s.batch(() {
+      final sid = s.startSeries(s.title(sw.id)!);
+      s.addParts(sid, 2, 4);
+      return sid;
+    });
+    final vols = s.partsOf(swSeries);
+    s.setStatus(vols[0], S.completed);
+    s.update(s.title(vols[0].id)!, {'rating': 9});
+    s.setStatus(vols[1], S.progress);
+    check(vols.length == 4 && vols[3].name == 'Spice and Wolf Vol. 4' && s.series(swSeries)!.name == 'Spice and Wolf', 'a light novel splits into a series with 4 volumes');
+    nav.openTitle(swSeries, wide: true);
+    await _screenshot('series');
+    nav.openTitle(vols[1].id, wide: true);
+    await _screenshot('volume');
     nav.closeTitle();
     nav.openTab(S.planned);
     await _screenshot('planned');
@@ -453,6 +471,16 @@ Future<void> _runPhoneSelftest() async {
     Settings.I.changed();
     nav.openTitle(fr.id);
     await _screenshot('phone-title');
+    final sw = s.titles.firstWhere((t) => t.name == 'Spice and Wolf');
+    final swS = s.batch(() {
+      final sid = s.startSeries(sw);
+      s.addParts(sid, 2, 3);
+      return sid;
+    });
+    nav.openTitle(swS);
+    await _screenshot('phone-series');
+    nav.openTitle(s.partsOf(swS)[1].id);
+    await _screenshot('phone-volume');
     nav.closeTitle();
     nav.go(PageId.lists);
     nav.list = null;

@@ -7,7 +7,11 @@ abstract class T {
   static const list = 'list';
   static const note = 'note';
   static const preset = 'preset';
-  static const all = [category, title, list, note, preset];
+
+  /// A series: the shared page for a book series' books, a light novel's
+  /// volumes or a show's seasons (each of those is its own title).
+  static const series = 'series';
+  static const all = [category, title, list, note, preset, series];
 }
 
 /// One record. Its fields live in [f], so every change is recorded field by
@@ -205,6 +209,11 @@ class Relation {
 
 class Title extends Rec {
   Title(String id, [Map<String, Object?>? f, Map<String, String>? clk]) : super(T.title, id, f, clk);
+  Title._typed(super.type, super.id, [super.f, super.clk]);
+
+  /// The series this is part of, and its number there (volume, book, season).
+  String? get seriesId => s('series');
+  num? get seriesNo => f['seriesNo'] as num?;
 
   String get name => s('name') ?? '';
   @override
@@ -423,8 +432,29 @@ class Preset extends Rec {
   Map get view => (f['view'] as Map?) ?? const {};
 }
 
+/// A series' own page: the details its parts share. It has a title's fields
+/// (name, cover, description…) but no status of its own.
+class Series extends Title {
+  Series(String id, [Map<String, Object?>? f, Map<String, String>? clk]) : super._typed(T.series, id, f, clk);
+}
+
+/// What one part of a series is called for a type: "Volume", "Book", "Season".
+String partWord(String media) => switch (media) {
+      'tv' || 'anime' => 'Season',
+      'book' => 'Book',
+      'game' || 'movie' => 'Part',
+      _ => 'Volume',
+    };
+
+/// "Vol. 3", "Book 2", "Season 1", "Vol. 2.5".
+String partLabel(String media, num n) {
+  final num = n == n.roundToDouble() ? '${n.round()}' : '$n';
+  return switch (partWord(media)) { 'Volume' => 'Vol. $num', final w => '$w $num' };
+}
+
 Rec makeRec(String type, String id, [Map<String, Object?>? f, Map<String, String>? clk]) => switch (type) {
       T.title => Title(id, f, clk),
+      T.series => Series(id, f, clk),
       T.category => MediaCategory(id, f, clk),
       T.list => MediaList(id, f, clk),
       T.note => Note(id, f, clk),

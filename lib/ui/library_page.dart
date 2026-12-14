@@ -22,6 +22,20 @@ import 'widgets.dart';
 
 /// The space either side of the covers. Category names line up with the
 /// covers' left edge; their arrows sit in the space to the left.
+/// Whether a section (a category id, or 'status:<id>') is closed. Empty
+/// ones start closed; others start open.
+bool isClosed(String key, int count) => count == 0 ? !cfg.opened.contains(key) : cfg.collapsed.contains(key);
+
+void toggleSection(String key, int count) {
+  final closed = isClosed(key, count);
+  if (count == 0) {
+    closed ? cfg.opened.add(key) : cfg.opened.remove(key);
+  } else {
+    closed ? cfg.collapsed.remove(key) : cfg.collapsed.add(key);
+  }
+  cfg.save();
+}
+
 /// Space either side of the library (less on the phone).
 double get gutter => isPhone ? 12.0 : 36.0;
 
@@ -305,8 +319,9 @@ class _LibraryPageState extends State<LibraryPage> {
         (byCat[st.categoryIdOf(t)] ??= []).add(t);
       }
       final statusKey = 'status:$status';
-      final statusHidden = all && cfg.collapsed.contains(statusKey);
-      if (all) sections.add(_Section.heading(status, mine.where(spec.matches).length));
+      final statusCount = mine.where(spec.matches).length;
+      final statusHidden = all && isClosed(statusKey, statusCount);
+      if (all) sections.add(_Section.heading(status, statusCount));
       if (statusHidden) continue;
       for (final c in cats) {
         final own = hasOwnView(c) ? (viewFor('cat:${c.id}')..text = Nav.I.search) : spec;
@@ -315,7 +330,7 @@ class _LibraryPageState extends State<LibraryPage> {
       final loose = byCat[null] ?? const <Title>[];
       if (loose.isNotEmpty || cats.isEmpty) sections.add(_Section(status, null, spec.apply(loose), spec, showHeader: cats.isNotEmpty));
     }
-    bool open(_Section s) => s.category == null || !cfg.collapsed.contains(s.category!.id);
+    bool open(_Section s) => s.category == null || !isClosed(s.category!.id, s.titles.length);
     Nav.I.visible = [
       for (final s in sections)
         if (!s.isHeading && open(s)) ...s.titles.map((t) => t.id),
@@ -373,11 +388,9 @@ class _LibraryPageState extends State<LibraryPage> {
   /// In the All tab: one heading per status, above its categories.
   Widget _statusHeading(String status, int count) {
     final key = 'status:$status';
-    final hidden = cfg.collapsed.contains(key);
-    final chevron = IconBtn(hidden ? Icons.chevron_right : Icons.expand_more, tooltip: hidden ? 'Show' : 'Hide', onTap: () {
-      if (!cfg.collapsed.remove(key)) cfg.collapsed.add(key);
-      cfg.save();
-    });
+    final hidden = isClosed(key, count);
+    void flip() => toggleSection(key, count);
+    final chevron = IconBtn(hidden ? Icons.chevron_right : Icons.expand_more, tooltip: hidden ? 'Show' : 'Hide', onTap: flip);
     return DragTarget<String>(
       onWillAcceptWithDetails: (d) => st.title(d.data) != null && st.title(d.data)!.status != status,
       onAcceptWithDetails: (d) => moveTo(d.data, status, st.defaultCategory(status), null, const []),
@@ -388,7 +401,7 @@ class _LibraryPageState extends State<LibraryPage> {
           color: cand.isNotEmpty ? lk.tint(tk.panel, 0.2) : tk.panel,
           borderRadius: BorderRadius.circular(lk.rControl),
         ),
-        child: Row(children: [
+        child: _clickable(flip, Row(children: [
           if (!isPhone) ...[chevron, const SizedBox(width: 4)],
           Text(S.tabName(status), style: ts(size: 17, w: FontWeight.w700)),
           const SizedBox(width: 8),
@@ -398,10 +411,18 @@ class _LibraryPageState extends State<LibraryPage> {
           const Spacer(),
           Btn.ghost(isPhone ? 'Open' : 'Open the tab', dense: true, onTap: () => Nav.I.openTab(status)),
           if (isPhone) chevron,
-        ]),
+        ])),
       ),
     );
   }
+
+  /// A heading bar you can click anywhere to open or close.
+  Widget _clickable(VoidCallback? onTap, Widget child) => onTap == null
+      ? child
+      : MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: onTap, child: child),
+        );
 
   Widget _tabs() {
     return Container(
@@ -580,14 +601,10 @@ class _LibraryPageState extends State<LibraryPage> {
   }
 
   Widget _sectionHeader(MediaCategory? c, int count, ViewSpec v, String status) {
-    final collapsed = c != null && cfg.collapsed.contains(c.id);
-    final chevron = IconBtn(collapsed ? Icons.chevron_right : Icons.expand_more, tooltip: collapsed ? 'Show' : 'Hide', onTap: c == null
-        ? null
-        : () {
-            if (!cfg.collapsed.remove(c.id)) cfg.collapsed.add(c.id);
-            cfg.save();
-          });
-    final header = Padding(
+    final collapsed = c != null && isClosed(c.id, count);
+    final VoidCallback? flip = c == null ? null : () => toggleSection(c.id, count);
+    final chevron = IconBtn(collapsed ? Icons.chevron_right : Icons.expand_more, tooltip: collapsed ? 'Show' : 'Hide', onTap: flip);
+    final header = _clickable(flip, Padding(
       padding: EdgeInsets.fromLTRB(isPhone ? gutter : gutter - 34, 10, isPhone ? 0 : gutter, 6),
       child: Row(children: [
         if (!isPhone) ...[chevron, const SizedBox(width: 4)],
@@ -606,7 +623,7 @@ class _LibraryPageState extends State<LibraryPage> {
           ),
         if (isPhone && c != null) chevron,
       ]),
-    );
+    ));
     return DragTarget<String>(
       onWillAcceptWithDetails: (d) => st.title(d.data) != null,
       onAcceptWithDetails: (d) => moveTo(d.data, status, c?.id, null, const []),

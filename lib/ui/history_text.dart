@@ -29,6 +29,7 @@ String typeWord(String type) => switch (type) {
       T.list => 'list',
       T.note => 'note',
       T.preset => 'preset',
+      T.series => 'series',
       _ => type,
     };
 
@@ -72,6 +73,8 @@ const _fieldNames = {
   'sourceUrl': 'info page',
   'watchOrder': 'watch order',
   'tab': 'tab',
+  'series': 'series',
+  'seriesNo': 'number in the series',
 };
 
 /// A field's value in words.
@@ -92,6 +95,8 @@ String valueText(String field, Object? v) {
       return v == true ? 'yes' : 'no';
     case 'media':
       return mediaOf('$v').name;
+    case 'series':
+      return Store.I.series('$v')?.name ?? 'a series';
     case 'rating':
       return '$v/10';
     case 'score':
@@ -179,6 +184,14 @@ String describeOpLine(Op o) {
       rest = _changes(o);
     case 'cover':
       lead = 'New cover for';
+    case 'series':
+      final sid = o.set['series'];
+      if (sid == null) {
+        lead = 'Taken out of its series:';
+      } else {
+        lead = 'Put in a series:';
+        rest = ' ${partLabel('${o.set['media'] ?? t?.media ?? 'book'}', (o.set['seriesNo'] as num?) ?? 1)} of ${valueText('series', sid)}';
+      }
     default:
       lead = 'Changed';
       rest = _changes(o);
@@ -201,4 +214,13 @@ String _changes(Op o, {int limit = 4}) {
           : '${_fieldNames[k] ?? k} ${valueText(k, o.old[k])} → ${valueText(k, o.set[k])}',
   ];
   return ': ${parts.join('; ')}${keys.length > limit ? ' and ${keys.length - limit} more' : ''}';
+}
+
+/// What a change did, without the title's name (shown on the title itself).
+String describeOpShort(Op o) {
+  if (o.type == T.list || o.kind == 'listAdd' || o.kind == 'listRemove') return describeOpLine(o);
+  var (lead, _, rest) = describeOp(o);
+  lead = lead.replaceFirst(RegExp(r'(:| on| for| in| with| to)$'), '');
+  if (o.type == T.note && rest.startsWith(': ')) return '$lead$rest';
+  return '$lead$rest';
 }

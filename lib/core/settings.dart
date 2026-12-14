@@ -47,6 +47,9 @@ class Settings extends ChangeNotifier {
   /// Collapsed categories, per device.
   final Set<String> collapsed = {};
 
+  /// Empty sections start closed; these are the empty ones you opened.
+  final Set<String> opened = {};
+
   // Backups.
   bool autoBackup = true;
 
@@ -104,6 +107,9 @@ class Settings extends ChangeNotifier {
       collapsed
         ..clear()
         ..addAll([for (final x in (m['collapsed'] as List? ?? const [])) '$x']);
+      opened
+        ..clear()
+        ..addAll([for (final x in (m['opened'] as List? ?? const [])) '$x']);
       autoBackup = m['autoBackup'] as bool? ?? autoBackup;
       backupEvery = (m['backupEvery'] as num?)?.toInt() ?? backupEvery;
       backupKeep = (m['backupKeep'] as num?)?.toInt() ?? backupKeep;
@@ -141,6 +147,7 @@ class Settings extends ChangeNotifier {
           'lastTab': lastTab,
           'views': views,
           'collapsed': collapsed.toList(),
+          'opened': opened.toList(),
           'autoBackup': autoBackup,
           'backupEvery': backupEvery,
           'backupKeep': backupKeep,
@@ -174,6 +181,7 @@ class Settings extends ChangeNotifier {
     lastTab = 'progress';
     views.clear();
     collapsed.clear();
+    opened.clear();
     autoBackup = true;
     backupEvery = 7;
     backupKeep = 8;

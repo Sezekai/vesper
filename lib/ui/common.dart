@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:async';
 import 'dart:io';
 
@@ -58,7 +59,7 @@ extension ToastAction on Toasts {
 // ---------------- popups ----------------
 
 /// Opens [builder] as a pop-up next to the widget with [anchor]'s context.
-Future<T?> popupAt<T>(BuildContext anchor, Widget Function(BuildContext context) builder, {double width = 300, bool above = false}) {
+Future<T?> popupAt<T>(BuildContext anchor, Widget Function(BuildContext context) builder, {double width = 300, bool above = false, double? height}) {
   final box = anchor.findRenderObject() as RenderBox?;
   final overlay = Navigator.of(anchor).overlay!.context.findRenderObject() as RenderBox;
   final rect = box == null ? Rect.zero : box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
@@ -70,22 +71,44 @@ Future<T?> popupAt<T>(BuildContext anchor, Widget Function(BuildContext context)
     transitionDuration: const Duration(milliseconds: 120),
     pageBuilder: (ctx, _, _) {
       final screen = MediaQuery.of(ctx).size;
+      final need = height ?? 320;
       var left = rect.left;
-      if (left + width > screen.width - 8) left = screen.width - width - 8;
-      if (left < 8) left = 8;
+      double? top;
+      double? bottom;
+      double maxH;
       final below = rect.bottom + 4;
       final spaceBelow = screen.height - below - 8;
       final spaceAbove = rect.top - 12;
-      final goUp = above || (spaceBelow < 320 && spaceAbove > spaceBelow);
+      // A big thing (a cover) or no room above or below: open beside it,
+      // moved up or down so all of it shows.
+      final beside = rect.height > 120 || (!above && spaceBelow < need && spaceAbove < need);
+      if (beside) {
+        left = rect.right + 6;
+        if (left + width > screen.width - 8) left = rect.left - width - 6;
+        if (left < 8) left = rect.left + 12;
+        top = (rect.top).clamp(8.0, math.max(8.0, screen.height - need - 8));
+        maxH = screen.height - top - 8;
+      } else {
+        final goUp = above || (spaceBelow < need && spaceAbove > spaceBelow);
+        if (goUp) {
+          bottom = screen.height - rect.top + 4;
+          maxH = spaceAbove;
+        } else {
+          top = below;
+          maxH = spaceBelow;
+        }
+      }
+      if (left + width > screen.width - 8) left = screen.width - width - 8;
+      if (left < 8) left = 8;
       return Stack(
         children: [
           Positioned(
             left: left,
-            top: goUp ? null : below,
-            bottom: goUp ? screen.height - rect.top + 4 : null,
+            top: top,
+            bottom: bottom,
             width: width,
             child: ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: goUp ? spaceAbove : spaceBelow),
+              constraints: BoxConstraints(maxHeight: maxH),
               child: Material(
                 color: tk.panel,
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(lk.rPanel), side: BorderSide(color: tk.line2)),
@@ -160,6 +183,7 @@ Future<String?> menuAt(BuildContext anchor, List<(String, IconData?, String)> it
       ),
     ),
     width: width,
+    height: 8 + items.fold<double>(0, (h, it) => h + (it.$3 == '-' ? 9 : lk.hControl + 2)),
   );
 }
 

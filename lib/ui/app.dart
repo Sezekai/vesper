@@ -457,7 +457,7 @@ class _ShellState extends State<Shell> {
           listenable: Listenable.merge([Nav.I, Look.I]),
           builder: (context, _) {
             final nav = Nav.I;
-            final showTitle = nav.title != null && Store.I.title(nav.title) != null && nav.page != PageId.settings;
+            final showTitle = nav.title != null && (Store.I.title(nav.title) != null || Store.I.series(nav.title) != null) && nav.page != PageId.settings;
             return Scaffold(
               backgroundColor: tk.ground,
               body: Stack(

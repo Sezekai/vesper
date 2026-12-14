@@ -15,6 +15,7 @@ import 'cover.dart';
 import 'edit_dialog.dart';
 import 'history_text.dart';
 import 'library_page.dart';
+import 'series_page.dart';
 import 'widgets.dart';
 
 /// The fields a lookup fills in (a refresh replaces these, unless you edited them).
@@ -79,6 +80,8 @@ class TitlePanel extends StatelessWidget {
     return ListenableBuilder(
       listenable: Store.I,
       builder: (context, _) {
+        final x = st.series(id);
+        if (x != null) return Container(color: tk.panel, child: SeriesPanel(x: x, wide: wide, key: ValueKey(id)));
         final t = st.title(id);
         if (t == null) return const SizedBox();
         return Container(
@@ -114,6 +117,7 @@ class _BodyState extends State<_Body> {
   Widget build(BuildContext context) {
     final main = [
       _header(),
+      if (t.seriesId != null) SeriesStrip(t: t),
       _statusRow(),
       _progress(),
       _rating(),
@@ -136,16 +140,24 @@ class _BodyState extends State<_Body> {
           controller: scroll,
           child: SingleChildScrollView(
             controller: scroll,
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 40),
+            padding: EdgeInsets.fromLTRB(widget.wide ? 22 : 16, widget.wide ? 18 : 0, widget.wide ? 22 : 16, 40),
             child: widget.wide
                 ? Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 1300),
-                      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Expanded(flex: 5, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: main)),
-                        const SizedBox(width: 28),
-                        Expanded(flex: 6, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [const SizedBox(height: 16), ...info])),
-                      ]),
+                      // Two columns, both starting at the same line, with a rule between.
+                      child: LayoutBuilder(builder: (context, box) {
+                        const gap = 44.0;
+                        final x = (box.maxWidth - gap) * 5 / 11 + gap / 2;
+                        return Stack(children: [
+                          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Expanded(flex: 5, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: main)),
+                            const SizedBox(width: gap),
+                            Expanded(flex: 6, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: info)),
+                          ]),
+                          Positioned(left: x, top: 0, bottom: 0, width: 1, child: Container(color: tk.line)),
+                        ]);
+                      }),
                     ),
                   )
                 : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [...main, ...info]),
@@ -189,6 +201,15 @@ class _BodyState extends State<_Body> {
       ('Add to a list…', Icons.playlist_add, 'list'),
       ('Watch order…', Icons.account_tree_outlined, 'franchise'),
       ('', null, '-'),
+      if (st.seriesOf(t) != null) ...[
+        ('Open the series page', Icons.collections_bookmark_outlined, 'series-open'),
+        ('Take it out of the series', Icons.link_off, 'series-leave'),
+      ] else ...[
+        if ((t.volumes ?? 0) > 1 && t.media != 'tv' && t.media != 'anime') ('Split into ${t.volumes} ${partWord(t.media).toLowerCase()}s', Icons.view_module_outlined, 'series-split'),
+        ('Start a series from this', Icons.collections_bookmark_outlined, 'series-start'),
+        if (st.allSeries.isNotEmpty) ('Put it in a series…', Icons.input, 'series-join'),
+      ],
+      ('', null, '-'),
       ('Move to trash', Icons.delete_outline, 'delete'),
     ], width: 260);
     if (r == null || !mounted) return;
@@ -202,20 +223,45 @@ class _BodyState extends State<_Body> {
       case 'source':
         openUrl(t.sourceUrl!);
       case 'cover':
-        await changeCover(context, t);
+        await changeCover(b, t);
       case 'list':
         await addToListMenu(b, [t.id]);
       case 'franchise':
         await showFranchise(context, t);
       case 'delete':
         await deleteWithConfirm(context, t);
+      case 'series-open':
+        Nav.I.openTitle(t.seriesId);
+      case 'series-leave':
+        st.leaveSeries(t);
+        toastAction('Taken out of the series', 'Undo', () => st.undo());
+      case 'series-split':
+        final n = t.volumes!;
+        final sid = st.batch(() {
+          final sid = st.startSeries(t);
+          st.addParts(sid, 2, n);
+          return sid;
+        });
+        Nav.I.openTitle(sid);
+        toastAction('Split into $n ${partWord(t.media).toLowerCase()}s. Each has its own status, rating and dates.', 'Undo', () => st.undo());
+      case 'series-start':
+        final sid = st.startSeries(t, number: partNumberIn(t.name) ?? 1);
+        Nav.I.openTitle(sid);
+        toastAction('Series made. Add the other ${partWord(t.media).toLowerCase()}s on its page.', 'Undo', () => st.undo());
+      case 'series-join':
+        if (!b.mounted) return;
+        final all = st.allSeries.toList()..sort((a, b) => a.name.compareTo(b.name));
+        final pick = await menuAt(b, [for (final x in all) (x.name, Icons.collections_bookmark_outlined, x.id)], width: 320);
+        if (pick == null) return;
+        st.joinSeries(t, pick, partNumberIn(t.name) ?? st.nextPartNo(pick));
+        toastAction('Put in "${st.series(pick)?.name}"', 'Undo', () => st.undo());
     }
   }
 
   Widget _header() {
     final banner = t.banner;
     return Padding(
-      padding: const EdgeInsets.only(top: 14),
+      padding: EdgeInsets.only(top: widget.wide ? 0 : 14),
       child: Stack(children: [
         if (banner != null && widget.wide)
           Positioned.fill(
@@ -227,20 +273,22 @@ class _BodyState extends State<_Body> {
         Padding(
           padding: EdgeInsets.all(banner != null && widget.wide ? 14 : 0),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            GestureDetector(
-              onTap: () => changeCover(context, t),
+            Builder(builder: (coverCtx) => GestureDetector(
+              onTap: () => changeCover(coverCtx, t),
               child: MouseRegion(
                 cursor: SystemMouseCursors.click,
                 child: SizedBox(width: widget.wide ? 180 : 128, height: (widget.wide ? 180 : 128) * 1.5, child: TitleCover(t, progressLine: false)),
               ),
-            ),
+            )),
             const SizedBox(width: 14),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 SelectableText(t.name, style: ts(size: widget.wide ? 24 : 18, w: FontWeight.w700)),
-                if (t.altNames.isNotEmpty) ...[
+                // Under the title: its romanised name (romaji or similar). Names in
+                // other scripts are with the details.
+                if (latinNames(t).isNotEmpty) ...[
                   const SizedBox(height: 2),
-                  Text(t.altNames.first, maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(c: tk.faint, size: 12)),
+                  SelectableText(latinNames(t).first, maxLines: 2, style: ts(c: tk.faint, size: 12.5)),
                 ],
                 const SizedBox(height: 8),
                 Wrap(spacing: 6, runSpacing: 6, children: [
@@ -276,7 +324,7 @@ class _BodyState extends State<_Body> {
         ]),
       );
 
-  Widget _label(String s) => Padding(padding: const EdgeInsets.only(top: 16, bottom: 6), child: Text(s, style: ts(w: FontWeight.w700)));
+  Widget _label(String s, {bool first = false}) => Padding(padding: EdgeInsets.only(top: first ? 0 : 16, bottom: 6), child: Text(s, style: ts(w: FontWeight.w700)));
 
   Widget _statusRow() {
     final cats = st.categoriesOf(t.status);
@@ -531,7 +579,7 @@ class _BodyState extends State<_Body> {
     if (t.description.isEmpty) return const SizedBox();
     final long = t.description.length > 420;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _label('About'),
+      _label('About', first: widget.wide),
       SelectableText(
         long && !moreText ? '${t.description.substring(0, 420).trimRight()}…' : t.description,
         style: ts(c: tk.sec, size: 13).copyWith(height: 1.45),
@@ -541,7 +589,11 @@ class _BodyState extends State<_Body> {
   }
 
   Widget _info() {
+    final latin = latinNames(t);
+    final native = [for (final a in t.altNames) if (isNonLatin(a)) a];
     final rows = <(String, String)>[
+      if (native.isNotEmpty) ('Native title', native.join('\n')),
+      if (latin.length > 1) ('Also known as', latin.skip(1).join('\n')),
       if (t.release != null) ('Released', _releaseText(t.release!)),
       if (t.creators.isNotEmpty) (switch (t.media) { 'movie' => 'Director', 'tv' => 'Created by', 'game' => 'Developer', 'anime' => 'Staff', _ => 'Author' }, t.creators.join(', ')),
       if (t.studios.isNotEmpty) (switch (t.media) { 'anime' => 'Studio', 'tv' => 'Network', 'movie' => 'Studio', _ => 'Publisher' }, t.studios.join(', ')),
@@ -553,7 +605,7 @@ class _BodyState extends State<_Body> {
       if (t.source != null) ('Looked up on', Lookup.I.byId(t.source)?.name ?? t.source!),
     ];
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _label('Details'),
+      _label('Details', first: widget.wide && t.description.isEmpty),
       if (t.genres.isNotEmpty) ...[
         Wrap(spacing: 6, runSpacing: 6, children: [for (final g in t.genres) _chip(g)]),
         const SizedBox(height: 8),
@@ -627,7 +679,7 @@ class _BodyState extends State<_Body> {
           padding: const EdgeInsets.symmetric(vertical: 3),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
             SizedBox(width: 150, child: Text(whenText(o.ts), style: ts(c: tk.faint, size: 12, tab: true))),
-            Expanded(child: Text(describeOpLine(o), style: ts(c: tk.sec, size: 12.5))),
+            Expanded(child: Text(describeOpShort(o), style: ts(c: tk.sec, size: 12.5))),
           ]),
         ),
       Align(
@@ -640,6 +692,12 @@ class _BodyState extends State<_Body> {
     ]);
   }
 }
+
+/// Written in a non-Latin script (Japanese, Korean, Chinese, Cyrillic…).
+bool isNonLatin(String s) => RegExp(r'[\u0370-\u03FF\u0400-\u04FF\u0590-\u06FF\u0E00-\u0E7F\u1100-\u11FF\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF66-\uFF9F]').hasMatch(s);
+
+/// A title's other names in Latin letters (romaji first, as the lookups give them).
+List<String> latinNames(Title t) => [for (final a in t.altNames) if (!isNonLatin(a) && a.toLowerCase() != t.name.toLowerCase()) a];
 
 String _relStatus(String s) => switch (s) {
       'releasing' => 'Releasing',

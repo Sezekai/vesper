@@ -437,11 +437,16 @@ class _AddDialogState extends State<AddDialog> {
       final showId = d.sourceId.split(':')[1];
       final chosen = seasons.toList()..sort();
       Navigator.pop(context);
+      // The show gets a series page; its seasons (new and already added) go in it.
+      final sid = st.seriesFor(d.toFields());
+      for (final old in st.seasonsOfShow(d.source, d.sourceId)) {
+        if (old.seriesId == null) st.joinSeries(old, sid, int.tryParse(old.sourceId!.split(':s').last) ?? st.nextPartNo(sid));
+      }
       for (final n in chosen) {
         try {
           final s = await Lookup.I.tmdb.season(showId, n);
           if (st.findBySource(s.source, s.sourceId) != null) continue;
-          ids.add(st.addTitle(s.toFields(), status: status, category: category));
+          ids.add(st.addTitle({...s.toFields(), 'series': sid, 'seriesNo': n}, status: status, category: category));
         } catch (e) {
           toast('Season $n couldn\'t be added: $e', ToastKind.error);
         }

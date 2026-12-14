@@ -145,4 +145,46 @@ void main() {
     final u = upcomingFor(s);
     expect(u.map((x) => x.what), ['Episode 5', 'Release']);
   });
+
+  test('a light novel split into volumes: a series page, each volume its own title, one undo', () {
+    final s = fresh();
+    final id = s.addTitle({'name': 'Kounai Sandai Bijo', 'media': 'lightnovel', 'volumes': 3, 'description': 'Three beauties.', 'source': 'anilist', 'sourceId': '42', 'genres': ['Comedy']});
+    s.setStatus(s.title(id)!, S.progress);
+    final before = s.titles.length;
+    final sid = s.batch(() {
+      final sid = s.startSeries(s.title(id)!);
+      s.addParts(sid, 2, 3);
+      return sid;
+    });
+    final x = s.series(sid)!;
+    expect(x.name, 'Kounai Sandai Bijo');
+    expect(x.description, 'Three beauties.');
+    final parts = s.partsOf(sid);
+    expect(parts.map((t) => t.name), ['Kounai Sandai Bijo Vol. 1', 'Kounai Sandai Bijo Vol. 2', 'Kounai Sandai Bijo Vol. 3']);
+    expect(parts.map((t) => t.status), [S.progress, S.planned, S.planned], reason: 'each volume has its own status');
+    expect(parts[2].description, 'Three beauties.', reason: 'volumes start with the series\' details');
+    expect(parts[2].source, isNull, reason: 'only the first keeps the lookup');
+    expect(s.findBySource('anilist', '42')!.id, id);
+    s.update(parts[1], {'rating': 8, 'description': 'Volume two.'});
+    expect(s.series(sid)!.description, 'Three beauties.', reason: 'changing a volume leaves the series alone');
+    s.undo();
+    s.undo();
+    expect(s.titles.length, before, reason: 'one undo takes the split back');
+    expect(s.title(id)!.seriesId, isNull);
+    expect(s.title(id)!.name, 'Kounai Sandai Bijo');
+  });
+
+  test('seasons join the show\'s series, found again by its lookup id', () {
+    final s = fresh();
+    final a = s.addTitle({'name': 'Severance — Season 1', 'media': 'tv', 'source': 'tmdb', 'sourceId': 'tv:95396:s1'});
+    final sid = s.seriesFor({'name': 'Severance', 'media': 'tv', 'source': 'tmdb', 'sourceId': 'tv:95396'});
+    expect(s.seriesFor({'name': 'Severance', 'source': 'tmdb', 'sourceId': 'tv:95396'}), sid);
+    for (final t in s.seasonsOfShow('tmdb', 'tv:95396')) {
+      s.joinSeries(t, sid, 1);
+    }
+    expect(s.partsOf(sid).single.id, a);
+    expect(s.nextPartNo(sid), 2);
+    s.leaveSeries(s.title(a)!);
+    expect(s.partsOf(sid), isEmpty);
+  });
 }

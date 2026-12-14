@@ -16,6 +16,17 @@ The in-app browser (for looking things up by hand and reading web novels) uses M
 
 **On the phone:** download `Vesper-vX.Y.Z-android.apk` from the same release on the phone, open it and allow installing from your browser if Android asks. Each new APK installs over the old one and keeps the phone's library.
 
+## Series (volumes, books, seasons)
+
+Each volume of a light novel, book of a series or season of a show can be its own title (its own status, rating, dates, notes and cover) and share a **series page**.
+
+- On a title, **More → Split into N volumes** (when the lookup knows the count), **Start a series from this**, or **Put it in a series…**.
+- The series page lists every part; click a part's status to change it, right-click (or hold) for its cover, number or to take it out. **Add Vol. N** adds the next one; **More** adds parts up to a number, adds them from files (or drop EPUBs/PDFs on the page: "Vol. 3", "v03", "Book 2" in a name picks which part, and its cover is used), or puts titles you already have in it.
+- New parts start with the series' description and details; change any of them on the part itself.
+- A part's page shows the other parts, previous and next, and a link to the series page.
+- Adding a show's seasons makes its series page automatically.
+- Removing a series keeps its parts as separate titles.
+
 ## Adding from a file
 
 In the Add dialog press **From a file…**, or drop files on the dialog, the Library or a list (on the PC). Vesper reads the file and opens what it found for you to check; nothing is added until you press Add.

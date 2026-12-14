@@ -1,3 +1,17 @@
+Vesper 1.4.0
+
+- **Series.** A light novel's volumes, a book series' books and a show's seasons can each be their own title, with their own status, rating, dates and cover, and share a series page.
+  - On a title: More → Split into N volumes (when the lookup knows how many), Start a series from this, or Put it in a series.
+  - The series page shows every part with its status (click to change it), rating and dates, how many you've read, and an Add button for the next one. More → Add volumes up to…, Add from files… (or drop EPUBs/PDFs on it: the number in each file's name picks the volume and its cover is used), and Put titles from the library in it.
+  - New volumes start with the series' description and details; change any of them on the volume.
+  - Each part's page has a strip with the other parts, previous/next, and a link to the series page.
+  - Adding seasons of a show makes its series page and puts the seasons (and any you'd added before) in it.
+- Status and category bars open and close when you click anywhere on them, and empty ones start closed.
+- A title's history no longer repeats its name on every line.
+- Changing a cover: the menu opens beside the cover with every option showing.
+- The title window: both columns start at the same line, with space around the edges and a line between them.
+- Names: the English title first, the romaji under it, and names in other scripts under Details (Native title). AniList titles without an English name use an English alternative name when there is one.
+
 Vesper 1.3.0
 
 - **Add from a file.** In the Add dialog, press From a file… or drop files on it (or straight onto the Library or a list). Vesper reads what it can and opens it for you to check and change before anything is added:
