@@ -21,6 +21,7 @@ import '../core/store.dart';
 import '../core/platform.dart';
 import '../core/sync.dart';
 import '../core/sync_service.dart';
+import '../core/updates.dart';
 import 'app.dart';
 import 'common.dart' hide FormRow;
 import 'import_page.dart';
@@ -37,6 +38,7 @@ const settingsParts = <(String, String, IconData)>[
   ('data', 'Backups and import', Icons.import_export),
   ('storage', 'Storage', Icons.folder_outlined),
   ('look', 'Appearance', Icons.palette_outlined),
+  ('about', 'About and updates', Icons.info_outline),
   ('reset', 'Reset', Icons.restart_alt),
 ];
 
@@ -124,7 +126,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([cfg, Nav.I, Jobs.I, SyncService.I]),
+      listenable: Listenable.merge([cfg, Nav.I, Jobs.I, SyncService.I, Updates.I]),
       builder: (context, _) {
         final part = Nav.I.settingsPart;
         // The phone shows one part at a time (its list of parts is PhoneSettings).
@@ -158,6 +160,7 @@ class _SettingsPageState extends State<SettingsPage> {
       'lookup' => ('Lookup', 'Where Vesper finds covers, descriptions, episodes and release dates'),
       'data' => ('Backups and import', 'Move everything to a new PC or phone, and bring titles in from other sites'),
       'storage' => ('Storage', 'Everything Vesper keeps, and where'),
+      'about' => ('About and updates', 'Which version this is, and whether there\'s a newer one'),
       _ => ('Reset', 'Each one asks first and says what it clears'),
     };
     final body = switch (part) {
@@ -167,6 +170,7 @@ class _SettingsPageState extends State<SettingsPage> {
       'lookup' => _lookup(),
       'data' => _data(),
       'storage' => _storage(),
+      'about' => const AboutPart(),
       _ => _reset(),
     };
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -696,5 +700,88 @@ class _SyncProgressState extends State<SyncProgress> {
         Text(times, style: ts(size: 12, c: tk.faint, tab: true)),
       ]),
     ]);
+  }
+}
+
+
+/// Settings → About and updates.
+class AboutPart extends StatelessWidget {
+  const AboutPart({super.key});
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([Updates.I, cfg]),
+        builder: (context, _) {
+          final u = Updates.I;
+          final up = u.available;
+          final checked = u.checkedAt;
+          return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(color: tk.raised, borderRadius: BorderRadius.circular(lk.rPanel), border: Border.all(color: up != null ? lk.acc : tk.line)),
+              child: Row(children: [
+                VesperLogo(size: 52 * sc),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Vesper $appVersion', style: ts(size: 18, w: FontWeight.w700)),
+                    const SizedBox(height: 4),
+                    Text(
+                      u.checking
+                          ? 'Checking for updates…'
+                          : up != null
+                              ? 'Vesper ${up.version} is out${up.published == null ? '' : ' (${up.published!.day} ${const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][up.published!.month - 1]} ${up.published!.year})'}.'
+                              : u.error != null
+                                  ? 'Couldn\'t check for updates: ${u.error}'
+                                  : checked != null
+                                      ? 'Up to date · checked at ${checked.hour.toString().padLeft(2, '0')}:${checked.minute.toString().padLeft(2, '0')}'
+                                      : 'Not checked yet',
+                      style: ts(c: up != null ? lk.acc : (u.error != null ? tk.danger : tk.sec), w: up != null ? FontWeight.w600 : null),
+                    ),
+                  ]),
+                ),
+                const SizedBox(width: 12),
+                if (up != null)
+                  Btn.primary('Get ${up.version}', icon: Icons.system_update_alt, onTap: () => openUrl(up.page))
+                else
+                  Btn(u.checking ? 'Checking…' : 'Check now', icon: Icons.refresh, onTap: u.checking ? null : () => u.check()),
+              ]),
+            ),
+            if (up != null && up.notes.trim().isNotEmpty) ...[
+              const SizedBox(height: 14),
+              Text("What's new in ${up.version}", style: ts(w: FontWeight.w700)),
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: tk.ground, borderRadius: BorderRadius.circular(lk.rControl), border: Border.all(color: tk.line)),
+                child: SelectableText(_firstSection(up.notes), style: ts(c: tk.sec, size: 13).copyWith(height: 1.45)),
+              ),
+              const SizedBox(height: 8),
+              Text('The button opens the release page: download ${isPhone ? 'the .apk and open it to install over this one' : 'the .zip and replace your App folder with the one inside'}. Your library and settings stay.',
+                  style: ts(c: tk.faint, size: 12)),
+            ],
+            const SizedBox(height: 16),
+            Row(children: [
+              Switch(value: cfg.checkUpdates, onChanged: (v) {
+                cfg.checkUpdates = v;
+                cfg.save();
+              }),
+              const SizedBox(width: 8),
+              Expanded(child: Text('Check for a newer version when Vesper starts', style: ts())),
+            ]),
+            const SizedBox(height: 6),
+            Text('Vesper only asks GitHub which versions exist; it never downloads or installs anything by itself.', style: ts(c: tk.faint, size: 12)),
+          ]);
+        },
+      );
+
+  /// The release notes of that version only (they're stacked, newest first).
+  static String _firstSection(String notes) {
+    final lines = notes.replaceAll('\r', '').split('\n');
+    final out = <String>[];
+    for (final l in lines) {
+      if (out.isNotEmpty && RegExp(r'^Vesper \d+\.\d+').hasMatch(l.trim())) break;
+      out.add(l);
+    }
+    return out.skipWhile((l) => l.trim().isEmpty || RegExp(r'^Vesper \d').hasMatch(l.trim())).join('\n').replaceAll('**', '').trim();
   }
 }

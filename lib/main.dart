@@ -25,12 +25,14 @@ import 'core/query.dart';
 import 'core/samples.dart';
 import 'core/settings.dart';
 import 'core/store.dart';
+import 'core/updates.dart';
 import 'core/sync.dart';
 import 'core/sync_service.dart';
 import 'core/win_screen.dart';
 import 'ui/add_dialog.dart';
 import 'ui/app.dart';
 import 'ui/app_icon.dart';
+import 'ui/common.dart';
 import 'ui/edit_dialog.dart';
 import 'ui/file_add.dart';
 import 'ui/import_page.dart';
@@ -40,7 +42,7 @@ import 'ui/phone.dart';
 import 'ui/settings_page.dart';
 import 'ui/upcoming_page.dart';
 
-const appVersion = String.fromEnvironment('VESPER_VERSION', defaultValue: 'dev');
+
 const _instancePort = 47661;
 final GlobalKey _shotKey = GlobalKey();
 
@@ -169,6 +171,13 @@ Future<void> main(List<String> args) async {
       return;
     }
     if (!isPhone) AppIcon.I.start();
+    // A newer Vesper on GitHub? Say so (the button opens its download page).
+    if (Settings.I.checkUpdates) {
+      Timer(const Duration(seconds: 4), () async {
+        final u = await Updates.I.check();
+        if (u != null) toastAction('Vesper ${u.version} is out (you have $appVersion)', 'Get it', () => openUrl(u.page));
+      });
+    }
     if (!safeMode) {
       // Release dates once a day; a backup when one is due.
       Timer(const Duration(seconds: 20), () {
@@ -382,7 +391,11 @@ Future<void> _runSelftest() async {
     nav.go(PageId.trash);
     await _screenshot('trash');
     s.restore(s.title(gone.id)!);
-    for (final part in ['stats', 'sync', 'library', 'lookup', 'data', 'storage', 'look']) {
+    check(Updates.newer('1.10.0', '1.9.2') && !Updates.newer('1.4.1', '1.4.1') && Updates.newer('v2.0.0', '1.99.99') && !Updates.newer('1.4.0', '1.4.1'), 'versions compare correctly');
+    final real = await Updates.I.check();
+    out.writeln('NOTE update check against GitHub: ${Updates.I.error ?? (real == null ? 'up to date' : 'newer ${real.version}')}');
+    Updates.I.pretend(Update('9.9.9', 'https://github.com/Sezekai/vesper/releases', 'Vesper 9.9.9\n\n- Something new.\n- And another thing.\n\nVesper 1.0.0\n\n- Old.', DateTime(2026, 12, 20)));
+    for (final part in ['stats', 'sync', 'library', 'lookup', 'data', 'storage', 'look', 'about']) {
       nav.openSettings(part);
       await _screenshot('settings-$part');
     }
@@ -495,8 +508,9 @@ Future<void> _runPhoneSelftest() async {
     nav.go(PageId.settings);
     nav.settingsPart = '';
     nav.changed();
+    Updates.I.pretend(Update('9.9.9', 'https://github.com/Sezekai/vesper/releases', 'Vesper 9.9.9\n\n- Something new.', DateTime(2026, 12, 20)));
     await _screenshot('phone-settings');
-    for (final part in ['sync', 'stats', 'library', 'lookup', 'data', 'look']) {
+    for (final part in ['sync', 'stats', 'library', 'lookup', 'data', 'look', 'about']) {
       nav.openSettings(part);
       await _screenshot('phone-settings-$part');
     }

@@ -1,3 +1,8 @@
+Vesper 1.5.0
+
+- **Updates.** Settings → About and updates shows which version you have. When Vesper starts it asks GitHub whether there's a newer one; if there is, you get a message, an Update button in the sidebar (on the phone: a card at the top of Settings and a dot on its icon), and the new version's notes. The button opens the download page; you download and install it yourself. You can turn the start-up check off there.
+- The logo from 1.4.1 (no line under the stars, stars centred) on the phone too.
+
 Vesper 1.4.1
 
 - New logo: the line under the stars is gone and the two stars sit in the middle (app icon, taskbar, phone icon and the logo in the app).

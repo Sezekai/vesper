@@ -13,6 +13,7 @@ import '../core/model.dart';
 import '../core/platform.dart';
 import '../core/settings.dart';
 import '../core/store.dart';
+import '../core/updates.dart';
 import 'add_dialog.dart';
 import 'common.dart';
 import 'look.dart';
@@ -708,7 +709,7 @@ class Rail extends StatelessWidget {
   const Rail({super.key});
   @override
   Widget build(BuildContext context) =>
-      ListenableBuilder(listenable: Listenable.merge([Nav.I, Store.I]), builder: (context, _) => _build(context));
+      ListenableBuilder(listenable: Listenable.merge([Nav.I, Store.I, Updates.I]), builder: (context, _) => _build(context));
 
   Widget _build(BuildContext context) {
     final nav = Nav.I;
@@ -759,6 +760,7 @@ class Rail extends StatelessWidget {
           item(Icons.event_outlined, 'Upcoming', nav.page == PageId.upcoming, () => nav.go(PageId.upcoming), badge: soon),
           item(Icons.history, 'History', nav.page == PageId.history || nav.page == PageId.trash, () => nav.go(PageId.history)),
           const Spacer(),
+          if (Updates.I.available != null) _updateButton(Updates.I.available!),
           Container(height: 1, color: tk.line, margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6)),
           item(Icons.settings_outlined, 'Settings', nav.page == PageId.settings, () => nav.go(PageId.settings)),
           item(Icons.keyboard_outlined, 'Keys', nav.keysOpen, () => nav.toggle('keys')),
@@ -769,6 +771,39 @@ class Rail extends StatelessWidget {
     );
   }
 }
+
+/// "Update to 1.5.0": opens the release page to download it.
+Widget _updateButton(Update u) => Tooltip(
+      message: 'Vesper ${u.version} is out (you have $appVersion). Opens its download page.',
+      child: Hoverable(
+        builder: (h) => GestureDetector(
+          onTap: () => openUrl(u.page),
+          onSecondaryTap: () => Nav.I.openSettings('about'),
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: Container(
+              margin: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: lk.tint(tk.rail, h ? 0.3 : 0.18),
+                borderRadius: BorderRadius.circular(lk.rControl + 2),
+                border: Border.all(color: lk.acc.withValues(alpha: 0.6)),
+              ),
+              child: Row(children: [
+                Icon(Icons.system_update_alt, size: 18 * sc, color: lk.acc),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Update to ${u.version}', style: ts(w: FontWeight.w700, size: 13)),
+                    Text('You have $appVersion', style: ts(c: tk.faint, size: 11)),
+                  ]),
+                ),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
 
 // ---------------- status bar ----------------
 

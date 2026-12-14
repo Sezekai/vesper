@@ -53,6 +53,9 @@ class Settings extends ChangeNotifier {
   // Backups.
   bool autoBackup = true;
 
+  /// Look for a newer Vesper on GitHub at start-up.
+  bool checkUpdates = true;
+
   /// Days between automatic full backups.
   int backupEvery = 7;
   int backupKeep = 8;
@@ -118,6 +121,7 @@ class Settings extends ChangeNotifier {
       railHidden = m['railHidden'] as bool? ?? false;
       detailWidth = ((m['detailWidth'] as num?)?.toDouble() ?? detailWidth).clamp(380, 900);
       popupW = (m['popupW'] as num?)?.toDouble() ?? popupW;
+      checkUpdates = m['checkUpdates'] as bool? ?? checkUpdates;
       popupH = (m['popupH'] as num?)?.toDouble() ?? popupH;
       windowState = (m['window'] as Map?)?.cast<String, Object?>() ?? {};
       upcomingDays = (m['upcomingDays'] as num?)?.toInt() ?? upcomingDays;
@@ -156,6 +160,7 @@ class Settings extends ChangeNotifier {
           'railHidden': railHidden,
           'detailWidth': detailWidth,
           'popupW': popupW,
+          'checkUpdates': checkUpdates,
           'popupH': popupH,
           'window': windowState,
           'upcomingDays': upcomingDays,

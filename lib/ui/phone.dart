@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart' hide Title;
 import '../core/model.dart';
 import '../core/store.dart';
 import '../core/sync_service.dart';
+import '../core/updates.dart';
+import 'common.dart';
 import 'add_dialog.dart';
 import 'app.dart';
 import 'history_page.dart';
@@ -95,7 +97,7 @@ class _PhoneHomeState extends State<PhoneHome> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Nav.I,
+      listenable: Listenable.merge([Nav.I, Updates.I]),
       builder: (context, _) {
         final nav = Nav.I;
         final i = nav.page == PageId.trash ? 4 : phonePages.indexOf(nav.page).clamp(0, phonePages.length - 1);
@@ -174,7 +176,7 @@ class _PhoneHomeState extends State<PhoneHome> with WidgetsBindingObserver {
                   label: 'History',
                 ),
                 NavigationDestination(
-                  icon: const Icon(Icons.settings_outlined),
+                  icon: Badge(isLabelVisible: Updates.I.available != null, backgroundColor: lk.acc, child: const Icon(Icons.settings_outlined)),
                   selectedIcon: Icon(Icons.settings, color: lk.acc),
                   label: 'Settings',
                 ),
@@ -265,7 +267,7 @@ class PhoneSettings extends StatelessWidget {
       );
     }
     return ListenableBuilder(
-      listenable: SyncService.I,
+      listenable: Listenable.merge([SyncService.I, Updates.I]),
       builder: (context, _) => ListView(
         padding: const EdgeInsets.fromLTRB(10, 16, 10, 40),
         children: [
@@ -280,6 +282,23 @@ class PhoneSettings extends StatelessWidget {
               ],
             ),
           ),
+          if (Updates.I.available != null)
+            Container(
+              margin: const EdgeInsets.fromLTRB(4, 0, 4, 12),
+              padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+              decoration: BoxDecoration(color: lk.tint(tk.panel, 0.15), borderRadius: BorderRadius.circular(lk.rPanel), border: Border.all(color: lk.acc)),
+              child: Row(children: [
+                Icon(Icons.system_update_alt, color: lk.acc),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Vesper ${Updates.I.available!.version} is out', style: ts(w: FontWeight.w700)),
+                    Text('You have $appVersion', style: ts(c: tk.faint, size: 12)),
+                  ]),
+                ),
+                Btn.primary('Get it', onTap: () => openUrl(Updates.I.available!.page)),
+              ]),
+            ),
           for (final (id, name, icon) in settingsParts)
             InkWell(
               onTap: () => Nav.I.openSettings(id),
@@ -323,6 +342,8 @@ class PhoneSettings extends StatelessWidget {
               ),
             ),
           ),
+          const SizedBox(height: 24),
+          Center(child: Text('Vesper $appVersion', style: ts(c: tk.faint, size: 12))),
         ],
       ),
     );
