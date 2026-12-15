@@ -345,7 +345,7 @@ class _EditDialogState extends State<EditDialog> {
     final coverCol = Column(children: [
             SizedBox(width: isPhone ? 110 : 150, height: isPhone ? 165 : 225, child: CoverImage(cover ?? '', name: c['name']!.text, media: media)),
             const SizedBox(height: 8),
-            SizedBox(width: 150, child: Btn('Choose cover…', icon: Icons.image_outlined, onTap: _chooseCover)),
+            SizedBox(width: 150, child: Builder(builder: (b) => Btn('Choose cover…', icon: Icons.image_outlined, onTap: () => _chooseCover(b)))),
             const SizedBox(height: 6),
             SizedBox(width: 150, child: Btn('Look it up…', icon: Icons.travel_explore, tooltip: 'Search Google or NovelUpdates in Vesper\'s browser and pick the cover and details', onTap: _browse)),
             if (t.source == null && !widget.isNew && draft == null) ...[
@@ -438,8 +438,8 @@ class _EditDialogState extends State<EditDialog> {
     );
   }
 
-  Future<void> _chooseCover() async {
-    final r = await menuAt(context, [
+  Future<void> _chooseCover(BuildContext anchor) async {
+    final r = await menuAt(anchor, [
       ('A picture on this PC…', Icons.folder_open, 'file'),
       ('A picture link…', Icons.link, 'url'),
       ('Look it up in the browser…', Icons.travel_explore, 'browse'),

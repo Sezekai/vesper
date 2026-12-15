@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -513,11 +514,92 @@ String _rtfToText(String rtf) {
 
 // ---------------------------------------------------------------- web pages, JSON, NFO
 
+/// A saved Novel Updates series page (Firefox's "Save Page", SingleFile and so on).
+bool _novelUpdates(FileInfo info, String html) {
+  if (!html.contains('seriestitlenu') || !html.contains('novelupdates')) return false;
+  String? div(String id) {
+    final m = RegExp('<div[^>]*\\bid="?$id"?[^>]*>([\\s\\S]*?)</div>').firstMatch(html);
+    return m?.group(1);
+  }
+
+  String text(String? h) => h == null ? '' : htmlToText(h).trim();
+  List<String> links(String? h) => h == null
+      ? const []
+      : [for (final m in RegExp(r'<a[^>]*>([\s\S]*?)</a>').allMatches(h)) htmlToText(m.group(1)!).trim()].where((x) => x.isNotEmpty).toList();
+
+  final title = RegExp(r'<div[^>]*class="?seriestitlenu"?[^>]*>([\s\S]*?)</div>').firstMatch(html)?.group(1);
+  info.kind = 'Novel Updates page';
+  info.set('name', text(title), 'title');
+  info.set('altNames', [
+    for (final l in (div('editassociated') ?? '').split(RegExp(r'<br\s*/?>')))
+      if (text(l).isNotEmpty) text(l).replaceFirst(RegExp(r'\s*\((?:[A-Z][\w .]*?(?:Global|Novel|Press|Books?|Publishing|Official|TL|Translation)[\w .]*)\)\s*$'), ''),
+  ].toSet().where((a) => a.toLowerCase() != text(title).toLowerCase()).toList(), 'other titles');
+  final type = text(div('showtype'));
+  info.fields['media'] ??= type.toLowerCase().contains('web novel')
+      ? 'webnovel'
+      : type.toLowerCase().contains('light novel')
+          ? 'lightnovel'
+          : 'book';
+  final country = RegExp(r'\((KR|JP|CN|TW|US|UK|FR|ID|TH|VN|PH|MY)\)').firstMatch(type)?.group(1);
+  if (country != null) info.fields['country'] ??= country == 'UK' ? 'GB' : country;
+  info.set('genres', links(div('seriesgenre')), 'genres');
+  info.set('creators', links(div('showauthors')), 'author');
+  final year = text(div('edityear'));
+  if (RegExp(r'^\d{4}$').hasMatch(year)) info.set('release', year, 'year');
+  final status = text(div('editstatus'));
+  final ch = RegExp(r'(\d+)\s*(Chapters?|Volumes?|Episodes?)', caseSensitive: false).firstMatch(status);
+  if (ch != null) {
+    final n = int.parse(ch.group(1)!);
+    if (ch.group(2)!.toLowerCase().startsWith('vol')) {
+      info.set('volumes', n, 'volumes');
+    } else {
+      info.set('total', n, 'chapters');
+    }
+  }
+  final rs = releaseStatusFromWord(status);
+  if (rs != null) info.set('releaseStatus', rs, 'status');
+  info.set('studios', [...links(div('showopublisher')), ...links(div('showepublisher'))], 'publisher');
+  final lang = text(div('showlang')).toLowerCase();
+  final code = {'korean': 'ko', 'japanese': 'ja', 'chinese': 'zh', 'english': 'en', 'vietnamese': 'vi', 'thai': 'th', 'indonesian': 'id'}[lang];
+  if (code != null) info.fields['language'] ??= code;
+  info.set('description', text(div('editdescription')), 'description');
+  final rating = RegExp(r'property="?ratingValue"?\s+content="?([\d.]+)').firstMatch(html)?.group(1);
+  final best = RegExp(r'property="?bestRating"?\s+content="?([\d.]+)').firstMatch(html)?.group(1);
+  if (rating != null) info.set('score', ((double.parse(rating) / double.parse(best ?? '5')) * 100).round(), 'rating');
+  final url = RegExp(r'property="?og:url"?\s+content="?(https?://[^"\s>]+)').firstMatch(html)?.group(1);
+  if (url != null) info.set('sourceUrl', url, 'link');
+  // The cover: saved pages often keep it inside the page (a data: link).
+  final i = html.indexOf('seriesimg">') >= 0 ? html.indexOf('seriesimg">') : html.indexOf('class=seriesimg>');
+  if (i >= 0) {
+    final img = RegExp(r'<img[^>]*?\ssrc="?(data:image/(\w+);base64,([A-Za-z0-9+/=]+)|https?://[^"\s>]+)').firstMatch(html.substring(i, math.min(html.length, i + 2000000)));
+    if (img != null && img.group(3) != null) {
+      try {
+        info.coverBytes = base64Decode(img.group(3)!);
+        info.coverExt = '.${img.group(2) == 'jpeg' ? 'jpg' : img.group(2)}';
+        info.found.add('cover');
+      } catch (_) {}
+    } else if (img != null && !img.group(1)!.contains('noimagefound')) {
+      info.fields['cover'] ??= img.group(1);
+      info.found.add('cover');
+    }
+  }
+  if (!info.hasCover && info.fields['cover'] == null) {
+    final og = RegExp(r'property="?og:image"?\s+content="?(https?://[^"\s>]+)').firstMatch(html)?.group(1);
+    if (og != null) {
+      info.fields['cover'] = og;
+      info.found.add('cover');
+    }
+  }
+  return true;
+}
+
 void _html(FileInfo info, String html) {
+  if (_novelUpdates(info, html)) return;
   String? meta(String key) {
-    final a = RegExp('<meta[^>]+(?:property|name)=["\']$key["\'][^>]*content=["\']([^"\']*)["\']', caseSensitive: false).firstMatch(html);
-    final b = RegExp('<meta[^>]+content=["\']([^"\']*)["\'][^>]*(?:property|name)=["\']$key["\']', caseSensitive: false).firstMatch(html);
-    final v = (a ?? b)?.group(1);
+    final a = RegExp('<meta[^>]+(?:property|name)=["\']?${RegExp.escape(key)}["\']?\\s[^>]*content=(?:"([^"]*)"|\'([^\']*)\'|([^\\s>]+))', caseSensitive: false).firstMatch(html);
+    final b = RegExp('<meta[^>]+content=(?:"([^"]*)"|\'([^\']*)\'|([^\\s>]+))[^>]*(?:property|name)=["\']?${RegExp.escape(key)}["\'\\s>]', caseSensitive: false).firstMatch(html);
+    final m = a ?? b;
+    final v = m == null ? null : (m.group(1) ?? m.group(2) ?? m.group(3));
     return v == null ? null : _xmlUnescape(v);
   }
 
@@ -803,7 +885,7 @@ String htmlToText(String s) {
   var t = s.replaceAll(RegExp(r'<br\s*/?>|</p>|</div>', caseSensitive: false), '\n');
   t = t.replaceAll(RegExp(r'<[^>]+>'), '');
   t = _xmlUnescape(t);
-  return t.replaceAll(RegExp(r'[ \t]+'), ' ').replaceAll(RegExp(r'\n\s*\n+'), '\n\n').trim();
+  return t.replaceAll(RegExp(r'[ \t]+'), ' ').replaceAll(RegExp(r' ?\n ?'), '\n').replaceAll(RegExp(r'\n\s*\n+'), '\n\n').trim();
 }
 
 String _xmlUnescape(String s) => s

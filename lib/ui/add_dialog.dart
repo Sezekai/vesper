@@ -482,7 +482,9 @@ class _AddDialogState extends State<AddDialog> {
   }
 
   void _fromPaths(List<String> paths) {
-    Navigator.pop(context);
+    // Close this dialog itself (not whatever is on top by now).
+    final me = ModalRoute.of(context);
+    if (me != null && me.isActive) Navigator.of(context).removeRoute(me);
     addFromFiles(navKey.currentContext!, paths, status: status, category: category, listId: listId, media: media);
   }
 

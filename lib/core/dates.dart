@@ -801,19 +801,24 @@ Day? nextDue(Rule r, Day due, Day completedOn, {int weekStart = 1}) {
 
 Day? _checkUntil(Rule r, Day d) => (r.until != null && d.isAfter(r.until!)) ? null : d;
 
-/// "Today", "Tomorrow", "Friday", "5 Dec", "5 Dec 2027".
+/// "Today", "Tomorrow", "Yesterday", or the date as 15/12/2026.
 String dayLabel(Day d, {DateTime? now, bool long = false}) {
   final today = Day.today(now);
   final gap = d.diff(today);
   if (gap == 0) return 'Today';
   if (gap == 1) return 'Tomorrow';
   if (gap == -1) return 'Yesterday';
-  if (gap > 1 && gap < 7) return long ? weekdayLong[d.weekday - 1] : weekdayLong[d.weekday - 1];
-  final base = '${d.d} ${monthShort[d.m - 1]}';
-  return d.y == today.y ? base : '$base ${d.y}';
+  return fullDayLabel(d);
 }
 
-String fullDayLabel(Day d) => '${weekdayShort[d.weekday - 1]} ${d.d} ${monthShort[d.m - 1]} ${d.y}';
+/// Just today, tomorrow or yesterday in words (else empty).
+String nearDayWord(Day d, {DateTime? now}) {
+  final gap = d.diff(Day.today(now));
+  return switch (gap) { 0 => 'Today', 1 => 'Tomorrow', -1 => 'Yesterday', _ => '' };
+}
+
+/// 15/12/2026.
+String fullDayLabel(Day d) => '${'${d.d}'.padLeft(2, '0')}/${'${d.m}'.padLeft(2, '0')}/${d.y}';
 
 String timeLabel(String hhmm, {bool h24 = true}) {
   if (h24) return hhmm;

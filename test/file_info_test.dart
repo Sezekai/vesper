@@ -161,4 +161,36 @@ Rating: 8.7/10
     expect(b['creators'], ['Susanna Clarke']);
     expect((await name('Sanderson, Brandon - Mistborn.pdf'))['creators'], ['Brandon Sanderson']);
   });
+
+  test('a saved Novel Updates page (unquoted attributes, cover kept inside the page)', () async {
+    final pngB64 = base64Encode(png);
+    final path = '${dir.path}/Some Novel - Novel Updates.html';
+    File(path).writeAsStringSync('<html><head><meta property=og:url content=https://www.novelupdates.com/series/some-novel/>'
+        '<meta property=ratingValue content=4.2><meta property=bestRating content=5></head><body>'
+        '<div class=seriestitlenu style=font-size:18px>Some Novel</div>'
+        '<div class=seriesimg> <img src="data:image/png;base64,$pngB64"></div>'
+        '<div id=showtype> <a class="genre type" href=x>Web Novel</a> <span>(KR)</span><br></div>'
+        '<div id=seriesgenre> <a class=genre href=x>Comedy</a> <a class=genre href=x>Romance</a></div>'
+        '<div id=showauthors> <a class=genre href=x>An Author</a><br></div>'
+        '<div id=edityear> 2023</div><div id=editstatus> 170 Chapters (Completed) </div>'
+        '<div id=showlang> <a class="genre lang" href=x>Korean</a><br></div>'
+        '<div id=editdescription><p>Line one.<br> Line two.</p> </div>'
+        '<div id=editassociated>Some Novel (Novelpia Global)<br>Another Name<br>어떤 소설</div></body></html>');
+    final i = await readTitleFile(path);
+    expect(i.kind, 'Novel Updates page');
+    expect(i.fields['name'], 'Some Novel');
+    expect(i.fields['media'], 'webnovel');
+    expect(i.fields['country'], 'KR');
+    expect(i.fields['genres'], ['Comedy', 'Romance']);
+    expect(i.fields['creators'], ['An Author']);
+    expect(i.fields['release'], '2023');
+    expect(i.fields['total'], 170);
+    expect(i.fields['releaseStatus'], 'finished');
+    expect(i.fields['language'], 'ko');
+    expect(i.fields['description'], 'Line one.\nLine two.');
+    expect(i.fields['altNames'], ['Another Name', '어떤 소설']);
+    expect(i.fields['score'], 84);
+    expect(i.fields['sourceUrl'], 'https://www.novelupdates.com/series/some-novel/');
+    expect(i.coverBytes, png);
+  });
 }

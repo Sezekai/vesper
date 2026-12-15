@@ -85,7 +85,7 @@ class _HistoryPageState extends State<HistoryPage> {
           if (d != last) {
             items.add(Padding(
               padding: const EdgeInsets.fromLTRB(4, 14, 4, 4),
-              child: Text('${fullDayLabel(d)} · ${dayLabel(d)}', style: ts(w: FontWeight.w700)),
+              child: Text([fullDayLabel(d), if (nearDayWord(d).isNotEmpty) nearDayWord(d)].join(' · '), style: ts(w: FontWeight.w700)),
             ));
             last = d;
           }

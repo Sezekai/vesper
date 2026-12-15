@@ -160,7 +160,7 @@ class _UpcomingPageState extends State<UpcomingPage> {
             child: Row(children: [
               Text(dayLabel(d), style: ts(size: 15, w: FontWeight.w700, c: d == Day.today() ? lk.acc : tk.text)),
               const SizedBox(width: 8),
-              Text(fullDayLabel(d), style: ts(c: tk.faint, size: 12)),
+              if (nearDayWord(d).isNotEmpty) Text(fullDayLabel(d), style: ts(c: tk.faint, size: 12)),
               const SizedBox(width: 10),
               Expanded(child: Container(height: 1, color: tk.line)),
             ]),
@@ -220,7 +220,7 @@ class _UpcomingPageState extends State<UpcomingPage> {
           IconBtn(Icons.chevron_left, tooltip: 'Previous month', onTap: () => setState(() => month = month.addMonths(-1))),
           IconBtn(Icons.chevron_right, tooltip: 'Next month', onTap: () => setState(() => month = month.addMonths(1))),
           const SizedBox(width: 8),
-          Text('${monthLong[first.m - 1]} ${first.y}', style: ts(size: 16, w: FontWeight.w700)),
+          Text('${'${first.m}'.padLeft(2, '0')}/${first.y}', style: ts(size: 16, w: FontWeight.w700)),
           const SizedBox(width: 10),
           Btn.ghost('This month', dense: true, onTap: () => setState(() => month = Day(Day.today().y, Day.today().m, 1))),
         ]),

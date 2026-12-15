@@ -1,3 +1,11 @@
+Vesper 1.5.1
+
+- Fixed: adding from a file could leave the "Reading files" window stuck on Done. A drop reached both the Add dialog and the Library under it, so the file was read twice; it's now read once, and the window always closes itself.
+- Saved Novel Updates pages: drop one (or pick it with From a file…) and the title, other names, type, country, genres, author, year, chapters, status, publishers, language, description, rating, link and the cover kept in the page are all filled in.
+- Dates are written as 15/12/2026 everywhere (no day or month names).
+- The date picker: click the month at the top to pick a year, then a month, then the day.
+- The cover menu opens next to where you clicked again (it was going to the top left from the Edit window).
+
 Vesper 1.5.0
 
 - **Updates.** Settings → About and updates shows which version you have. When Vesper starts it asks GitHub whether there's a newer one; if there is, you get a message, an Update button in the sidebar (on the phone: a card at the top of Settings and a dot on its icon), and the new version's notes. The button opens the download page; you download and install it yourself. You can turn the start-up check off there.

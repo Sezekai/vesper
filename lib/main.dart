@@ -40,6 +40,7 @@ import 'ui/library_page.dart' show allTab, moveTo, showRandomPick;
 import 'ui/look.dart';
 import 'ui/phone.dart';
 import 'ui/settings_page.dart';
+import 'ui/title_panel.dart';
 import 'ui/upcoming_page.dart';
 
 
@@ -163,6 +164,7 @@ Future<void> main(List<String> args) async {
     });
   });
 
+  watchPointer();
   runApp(RepaintBoundary(key: _shotKey, child: ExcludeSemantics(child: isPhone ? const PhoneApp() : const VesperApp())));
 
   WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -344,6 +346,17 @@ Future<void> _runSelftest() async {
     await _screenshot('title-popup');
     nav.openTitle(fr.id, wide: true);
     await _screenshot('title-wide');
+    nav.openTitle(fr.id);
+    await _screenshot('title-popup');
+    final coverCtx = TitlePanel.coverKey.currentContext;
+    if (coverCtx != null) {
+      unawaited(changeCover(coverCtx, fr));
+      await _screenshot('cover-menu');
+      navKey.currentState?.pop();
+      unawaited(pickDate(coverCtx, Day.today(), 'Started'));
+      await _screenshot('date-picker');
+      navKey.currentState?.pop();
+    }
 
     // A light novel split into volumes: a series page, and each volume's page.
     final sw = s.titles.firstWhere((t) => t.name == 'Spice and Wolf');

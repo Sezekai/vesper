@@ -59,10 +59,27 @@ extension ToastAction on Toasts {
 // ---------------- popups ----------------
 
 /// Opens [builder] as a pop-up next to the widget with [anchor]'s context.
+Offset? _lastDown;
+bool _watching = false;
+
+/// Remembers where the last click or tap was, for menus opened from big things.
+void watchPointer() {
+  if (_watching) return;
+  _watching = true;
+  GestureBinding.instance.pointerRouter.addGlobalRoute((e) {
+    if (e is PointerDownEvent) _lastDown = e.position;
+  });
+}
+
 Future<T?> popupAt<T>(BuildContext anchor, Widget Function(BuildContext context) builder, {double width = 300, bool above = false, double? height}) {
+  watchPointer();
   final box = anchor.findRenderObject() as RenderBox?;
   final overlay = Navigator.of(anchor).overlay!.context.findRenderObject() as RenderBox;
-  final rect = box == null ? Rect.zero : box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
+  var rect = box == null ? Rect.zero : box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
+  // Opened from something big (a whole dialog or panel): open where you clicked.
+  if ((rect.width > 420 || rect.height > 420 || rect == Rect.zero) && _lastDown != null) {
+    rect = Rect.fromCenter(center: overlay.globalToLocal(_lastDown!), width: 2, height: 2);
+  }
   return showGeneralDialog<T>(
     context: anchor,
     barrierDismissible: true,

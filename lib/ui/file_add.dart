@@ -21,6 +21,21 @@ import 'widgets.dart';
 /// add. Several files are read first (with a progress bar), then shown one by one.
 Future<void> addFromFiles(BuildContext context, List<String> paths,
     {String status = S.planned, String? category, String? listId, String? media}) async {
+  // One drop can reach two drop areas at once (the Add dialog and the
+  // Library under it): handle it once.
+  final key = paths.join('|');
+  if (_running.contains(key)) return;
+  _running.add(key);
+  try {
+    await _addFromFiles(context, paths, status: status, category: category, listId: listId, media: media);
+  } finally {
+    _running.remove(key);
+  }
+}
+
+final _running = <String>{};
+
+Future<void> _addFromFiles(BuildContext context, List<String> paths, {required String status, String? category, String? listId, String? media}) async {
   final files = [for (final f in paths) if (File(f).existsSync()) f];
   if (files.isEmpty) return toast('Those files couldn\'t be opened.', ToastKind.error);
 
@@ -64,37 +79,40 @@ Future<List<FileInfo>?> _readAll(BuildContext context, List<String> files) async
   final started = DateTime.now();
   final out = <FileInfo>[];
   var cancelled = false;
-  final shown = Completer<void>();
-  // One quick file doesn't need a progress window; anything slower gets one.
-  Timer? showTimer;
+  final nav = navKey.currentState!;
+  // The progress window is its own route, so closing it never closes
+  // anything else (and it can't be left behind).
+  DialogRoute<void>? route;
   void show() {
-    if (shown.isCompleted) return;
-    shown.complete();
-    unawaited(showDialog<void>(
+    if (route != null) return;
+    route = DialogRoute<void>(
       context: navKey.currentContext!,
       barrierDismissible: false,
       barrierColor: Colors.black54,
       builder: (c) => _ReadingDialog(progress: progress, total: files.length, started: started, onStop: () => cancelled = true),
-    ));
+    );
+    nav.push(route!);
   }
 
-  if (files.length > 1) {
-    show();
-  } else {
-    showTimer = Timer(const Duration(milliseconds: 350), show);
-  }
-  for (var i = 0; i < files.length; i++) {
-    if (cancelled) break;
-    progress.value = (i, p.basename(files[i]));
-    try {
-      out.add(await readTitleFile(files[i], pdfCover: pdfFirstPage));
-    } catch (e, s) {
-      AppLog.I.error('Couldn\'t read ${files[i]}', e, s);
+  // One quick file doesn't need a progress window; anything slower gets one.
+  final showTimer = Timer(Duration(milliseconds: files.length > 1 ? 0 : 350), show);
+  try {
+    for (var i = 0; i < files.length; i++) {
+      if (cancelled) break;
+      progress.value = (i, p.basename(files[i]));
+      try {
+        out.add(await readTitleFile(files[i], pdfCover: pdfFirstPage).timeout(const Duration(seconds: 60)));
+      } catch (e, s) {
+        AppLog.I.error('Couldn\'t read ${files[i]}', e, s);
+        toast('Couldn\'t read ${p.basename(files[i])}: $e', ToastKind.error);
+      }
     }
+    progress.value = (files.length, '');
+  } finally {
+    showTimer.cancel();
+    final r = route;
+    if (r != null && r.isActive) nav.removeRoute(r);
   }
-  progress.value = (files.length, '');
-  showTimer?.cancel();
-  if (shown.isCompleted) navKey.currentState?.pop();
   if (cancelled && out.isEmpty) return null;
   return out;
 }

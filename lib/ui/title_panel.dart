@@ -71,6 +71,9 @@ void refreshTitle(Title t) {
 }
 
 class TitlePanel extends StatelessWidget {
+  /// The open title's cover (the self-test clicks it).
+  static final coverKey = GlobalKey();
+
   const TitlePanel({super.key, required this.id, this.wide = false});
   final String id;
   final bool wide;
@@ -273,7 +276,7 @@ class _BodyState extends State<_Body> {
         Padding(
           padding: EdgeInsets.all(banner != null && widget.wide ? 14 : 0),
           child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Builder(builder: (coverCtx) => GestureDetector(
+            Builder(key: TitlePanel.coverKey, builder: (coverCtx) => GestureDetector(
               onTap: () => changeCover(coverCtx, t),
               child: MouseRegion(
                 cursor: SystemMouseCursors.click,
@@ -712,7 +715,7 @@ String _releaseText(String r) {
   final d = Day.tryParse(r);
   if (d != null) return fullDayLabel(d);
   final parts = r.split('-');
-  if (parts.length == 2) return '${monthLong[(int.tryParse(parts[1]) ?? 1) - 1]} ${parts[0]}';
+  if (parts.length == 2) return '${parts[1].padLeft(2, '0')}/${parts[0]}';
   return r;
 }
 
@@ -1004,15 +1007,7 @@ Future<(bool, Day)?> pickDate(BuildContext context, Day? current, String title) 
     builder: (dc) => AppDialog(
       title: title,
       width: 380,
-      body: SizedBox(
-        height: 330,
-        child: CalendarDatePicker(
-          initialDate: current?.dt ?? now,
-          firstDate: DateTime(1900),
-          lastDate: DateTime(now.year + 20),
-          onDateChanged: (d) => Navigator.pop(dc, d),
-        ),
-      ),
+      body: SizedBox(height: 340, child: DayPicker(initial: current?.dt ?? now, onPicked: (d) => Navigator.pop(dc, d))),
       actions: [
         Btn('Today', onTap: () => Navigator.pop(dc, DateTime(now.year, now.month, now.day))),
         Btn.ghost('Clear', onTap: () => Navigator.pop(dc, 'clear')),
@@ -1023,6 +1018,133 @@ Future<(bool, Day)?> pickDate(BuildContext context, Day? current, String title) 
   if (r == null) return null;
   if (r == 'clear') return (true, Day.today());
   return (false, Day.of(r as DateTime));
+}
+
+/// A calendar: click the month and year to pick a year, then a month, then the day.
+class DayPicker extends StatefulWidget {
+  const DayPicker({super.key, required this.initial, required this.onPicked});
+  final DateTime initial;
+  final ValueChanged<DateTime> onPicked;
+  @override
+  State<DayPicker> createState() => _DayPickerState();
+}
+
+class _DayPickerState extends State<DayPicker> {
+  late int y = widget.initial.year;
+  late int m = widget.initial.month;
+  String mode = 'day'; // day, year, month
+  final years = ScrollController();
+
+  static const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  @override
+  void dispose() {
+    years.dispose();
+    super.dispose();
+  }
+
+  void _step(int d) => setState(() {
+        m += d;
+        if (m < 1) {
+          m = 12;
+          y--;
+        } else if (m > 12) {
+          m = 1;
+          y++;
+        }
+      });
+
+  Widget _cell(String text, {required bool selected, bool today = false, bool faint = false, required VoidCallback onTap}) => Hoverable(
+        builder: (h) => GestureDetector(
+          onTap: onTap,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: Container(
+              alignment: Alignment.center,
+              margin: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                color: selected ? lk.acc : (h ? tk.raised : null),
+                borderRadius: BorderRadius.circular(lk.rControl),
+                border: today && !selected ? Border.all(color: lk.acc) : null,
+              ),
+              child: Text(text, style: ts(tab: true, c: selected ? lk.onAcc : (faint ? tk.faint : tk.text), w: selected ? FontWeight.w700 : null)),
+            ),
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final head = Row(children: [
+      Btn.ghost(
+        mode == 'year' ? 'Pick a year' : (mode == 'month' ? 'Pick a month in $y' : '${'$m'.padLeft(2, '0')}/$y'),
+        icon: mode == 'day' ? Icons.expand_more : Icons.expand_less,
+        onTap: () {
+          setState(() => mode = mode == 'day' ? 'year' : 'day');
+          if (mode == 'year') {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (years.hasClients) years.jumpTo(((y - 1900) ~/ 4 * 48.0 - 120).clamp(0, years.position.maxScrollExtent));
+            });
+          }
+        },
+      ),
+      const Spacer(),
+      if (mode == 'day') ...[
+        IconBtn(Icons.chevron_left, tooltip: 'Previous month', onTap: () => _step(-1)),
+        IconBtn(Icons.chevron_right, tooltip: 'Next month', onTap: () => _step(1)),
+      ],
+    ]);
+    Widget body;
+    if (mode == 'year') {
+      final all = [for (var i = 1900; i <= now.year + 20; i++) i];
+      body = GridView.builder(
+        controller: years,
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 4, mainAxisExtent: 48),
+        itemCount: all.length,
+        itemBuilder: (_, i) => _cell('${all[i]}', selected: all[i] == y, today: all[i] == now.year, onTap: () => setState(() {
+          y = all[i];
+          mode = 'month';
+        })),
+      );
+    } else if (mode == 'month') {
+      body = GridView.count(
+        crossAxisCount: 3,
+        childAspectRatio: 2,
+        children: [
+          for (var i = 1; i <= 12; i++)
+            _cell(_months[i - 1], selected: i == m, today: i == now.month && y == now.year, onTap: () => setState(() {
+              m = i;
+              mode = 'day';
+            })),
+        ],
+      );
+    } else {
+      final first = DateTime(y, m, 1);
+      final days = DateTime(y, m + 1, 0).day;
+      final lead = (first.weekday + 6) % 7; // weeks start on Monday
+      final init = widget.initial;
+      body = Column(children: [
+        Row(children: [for (final d in ['M', 'T', 'W', 'T', 'F', 'S', 'S']) Expanded(child: Center(child: Text(d, style: ts(c: tk.faint, size: 12))))]),
+        const SizedBox(height: 4),
+        Expanded(
+          child: GridView.count(
+            crossAxisCount: 7,
+            physics: const NeverScrollableScrollPhysics(),
+            children: [
+              for (var i = 0; i < lead; i++) const SizedBox(),
+              for (var d = 1; d <= days; d++)
+                _cell('$d',
+                    selected: init.year == y && init.month == m && init.day == d,
+                    today: now.year == y && now.month == m && now.day == d,
+                    onTap: () => widget.onPicked(DateTime(y, m, d))),
+            ],
+          ),
+        ),
+      ]);
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [head, const SizedBox(height: 6), Expanded(child: body)]);
+  }
 }
 
 // The history filter set from a title's "See it all in History".
