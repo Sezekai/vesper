@@ -354,7 +354,8 @@ class Store extends ChangeNotifier {
   // ---------------- history ----------------
 
   List<Op> history(OpQuery q) {
-    final where = <String>[];
+    // What imports remember isn't something you did: it stays out of History.
+    final where = <String>["type != 'imported'"];
     final args = <Object?>[];
     if (q.kinds != null && q.kinds!.isNotEmpty) {
       where.add('kind IN (${List.filled(q.kinds!.length, '?').join(',')})');
@@ -395,7 +396,37 @@ class Store extends ChangeNotifier {
     return [for (final r in db.select(sql, args)) _opFromRow(r)];
   }
 
-  int historyCount() => db.select('SELECT COUNT(*) AS n FROM ops').first['n'] as int;
+  int historyCount() => db.select("SELECT COUNT(*) AS n FROM ops WHERE type != 'imported'").first['n'] as int;
+
+  // ---------------------------------------------------------------- import memory
+
+  /// Everything earlier imports did, by '<site>:<id there>'.
+  Map<String, Rec> importMemo() => {for (final r in raw(T.imported).values) if (!r.deleted) '${r.f['site']}:${r.f['key']}': r};
+
+  /// Remembers what an import did with one title: 'added', 'updated',
+  /// 'same' (nothing new) or 'skipped' (you left it out).
+  void rememberImport(String site, String key, String decision, {String? titleId, Map<String, Rec>? memo}) {
+    final have = (memo ?? importMemo())['$site:$key'];
+    final f = {'site': site, 'key': key, 'decision': decision, 'title': titleId, 'at': DateTime.now().millisecondsSinceEpoch};
+    if (have == null) {
+      create(T.imported, f, source: 'import');
+    } else {
+      update(have, f, kind: 'memo', source: 'import');
+    }
+  }
+
+  /// Forgets what imports from [site] did (all of it, or only some decisions),
+  /// so a later import offers those titles again.
+  int forgetImports(String site, {Set<String>? decisions}) => batch(() {
+        var n = 0;
+        for (final r in raw(T.imported).values.toList()) {
+          if (r.deleted || r.f['site'] != site) continue;
+          if (decisions != null && !decisions.contains(r.f['decision'])) continue;
+          delete(r);
+          n++;
+        }
+        return n;
+      });
 
   Op _opFromRow(Row r) {
     final d = (jsonDecode(r['data'] as String) as Map);

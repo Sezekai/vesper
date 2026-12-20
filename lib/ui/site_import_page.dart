@@ -1,0 +1,596 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:material_ui/material_ui.dart' hide Title;
+
+import '../core/dates.dart';
+import '../core/jobs.dart';
+import '../core/lookup.dart';
+import '../core/model.dart';
+import '../core/net.dart';
+import '../core/platform.dart';
+import '../core/site_import.dart';
+import 'app.dart';
+import 'common.dart';
+import 'cover.dart';
+import 'import_page.dart' show MatchRow, matchOne;
+import 'title_panel.dart' show pickDate;
+import 'widgets.dart';
+
+/// How each site's export is made (shown on its card).
+const siteHelp = {
+  'imdb': '**IMDb**: Your ratings → ⋯ → Export; Your watchlist → ⋯ → Export; Your lists → Check-ins → ⋯ → Export. Choose all the .csv files together.',
+  'letterboxd': '**Letterboxd**: Settings → Data → Export your data. Choose the .zip as it is.',
+  'serializd': '**Serializd**: your data export (.csv or .json). Shows, seasons, ratings and dates are read from its columns.',
+  'backloggd': '**Backloggd**: your exported games (.csv or .json). Status, rating, platform and dates are read from its columns.',
+  'anilist': '**AniList**: your username (the profile must be public). Everything: status, score, progress, dates, rewatches, notes.',
+};
+
+/// The cards for bringing everything over from a site, once.
+class SiteImportCards extends StatefulWidget {
+  const SiteImportCards({super.key, required this.onDone});
+  final VoidCallback onDone;
+  @override
+  State<SiteImportCards> createState() => _SiteImportCardsState();
+}
+
+class _SiteImportCardsState extends State<SiteImportCards> {
+  final user = TextEditingController();
+  String? busy;
+  String? error;
+
+  Future<void> _go(String site, Future<SiteBatch> Function() read) async {
+    setState(() {
+      busy = site;
+      error = null;
+    });
+    try {
+      final b = await read();
+      if (!mounted) return;
+      if (b.entries.isEmpty) {
+        setState(() => error = 'Nothing to import was found in ${b.files.isEmpty ? 'that' : b.files.join(', ')}.');
+        return;
+      }
+      widget.onDone();
+      startSiteImport(b);
+    } catch (e) {
+      if (mounted) setState(() => error = e is NetError ? e.message : '$e');
+    } finally {
+      if (mounted) setState(() => busy = null);
+    }
+  }
+
+  Future<void> _files(String site) async {
+    final f = await FilePicker.pickFiles(
+      dialogTitle: 'Your ${importSites[site]} export',
+      type: isPhone ? FileType.any : FileType.custom,
+      allowedExtensions: isPhone ? null : ['csv', 'json', 'zip', 'gz'],
+    );
+    final paths = [for (final x in f) ?x.path];
+    if (paths.isEmpty) return;
+    await _go(site, () => readSiteFiles(site, paths));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final memo = st.importMemo().values;
+    String done(String site) {
+      final mine = memo.where((r) => r.f['site'] == site);
+      if (mine.isEmpty) return '';
+      final n = <String, int>{};
+      for (final r in mine) {
+        n['${r.f['decision']}'] = (n['${r.f['decision']}'] ?? 0) + 1;
+      }
+      return 'Imported before: ${[
+        if (n['added'] != null) '${n['added']} added',
+        if (n['updated'] != null) '${n['updated']} updated',
+        if (n['same'] != null) '${n['same']} already up to date',
+        if (n['skipped'] != null) '${n['skipped']} left out',
+      ].join(', ')}. Those are skipped next time (Settings → Data clears this).';
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (busy != null) ...[Progress(value: null, height: 3), const SizedBox(height: 8)],
+      if (error != null) ...[Banner1(icon: Icons.info_outline, lead: 'Hmm', text: error!), const SizedBox(height: 10)],
+      for (final site in importSites.keys)
+        Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(color: tk.raised, borderRadius: BorderRadius.circular(lk.rPanel), border: Border.all(color: tk.line)),
+          child: Flex(
+            direction: isPhone ? Axis.vertical : Axis.horizontal,
+            crossAxisAlignment: isPhone ? CrossAxisAlignment.stretch : CrossAxisAlignment.center,
+            children: [
+              Flexible(
+                fit: isPhone ? FlexFit.loose : FlexFit.tight,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  SelectableText.rich(markdownSpan(siteHelp[site]!, ts(c: tk.sec, size: 12.5))),
+                  if (done(site).isNotEmpty) ...[const SizedBox(height: 4), Text(done(site), style: ts(c: lk.acc, size: 12))],
+                ]),
+              ),
+              const SizedBox(width: 12, height: 8),
+              if (site == 'anilist')
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  SizedBox(width: isPhone ? 180 : 200, child: Field(controller: user, hint: 'Username', onSubmitted: (_) => _go(site, () => readAniListUser(user.text)))),
+                  const SizedBox(width: 6),
+                  Btn.primary('Import', onTap: busy != null ? null : () => _go(site, () => readAniListUser(user.text))),
+                ])
+              else
+                Btn.primary('Choose files…', icon: Icons.upload_file, onTap: busy != null ? null : () => _files(site)),
+            ],
+          ),
+        ),
+    ]);
+  }
+}
+
+// ---------------------------------------------------------------- matching
+
+/// One title the import would add or change (several sites' entries for the
+/// same title become one row).
+class ImpRow {
+  ImpRow(this.entries, this.m);
+  final List<SiteEntry> entries;
+  final MatchRow m;
+  Title? have;
+  bool include = true;
+  late String status;
+  String? start;
+  String? end;
+  int? rating;
+  int? progress;
+  final List<Run> runs = [];
+  final List<String> notes = [];
+  final List<DateChoice> dateChoices = [];
+  final List<int> ratingChoices = [];
+  int? season;
+
+  /// For a title you have: each change, and whether to make it.
+  final Map<String, bool> changeOn = {};
+  Map<String, (String, String)> changes = {};
+
+  String get sites => {for (final e in entries) importSites[e.site] ?? e.site}.join(' · ');
+  String get section => m.local == null && m.match == null ? 'missing' : (have != null ? (changes.isEmpty ? 'same' : 'changes') : 'new');
+}
+
+/// Reads → leaves out what earlier imports already did → matches (a job with
+/// progress) → the review.
+void startSiteImport(SiteBatch b) {
+  final memo = st.importMemo();
+  final fresh = b.entries.where((e) => !memo.containsKey(e.memoKey)).toList();
+  final before = b.entries.length - fresh.length;
+  final name = importSites[b.site] ?? b.site;
+  if (fresh.isEmpty) {
+    toast('Everything in that $name import was imported before ($before titles). Settings → Data can forget it.');
+    return;
+  }
+  final rows = [for (final e in fresh) MatchRow(e)];
+  Jobs.I.add(Job('Matching ${fresh.length} titles from $name', (j) async {
+    for (var i = 0; i < rows.length; i++) {
+      if (!await j.checkpoint()) break;
+      j.progress(i, total: rows.length, detail: rows[i].item.name);
+      await matchOne(rows[i]);
+    }
+    j.progress(rows.length, total: rows.length);
+    final ctx = navKey.currentContext;
+    if (ctx != null && ctx.mounted) {
+      showDialog<void>(context: ctx, barrierColor: Colors.black54, barrierDismissible: false, builder: (_) => SiteReview(site: b.site, rows: _group(rows), before: before));
+    }
+    return 'Matched ${rows.where((r) => r.match != null || r.local != null).length} of ${rows.length} from $name · check them before anything is added';
+  }, canPause: true));
+}
+
+/// Entries that matched the same title become one row; the row's tab, dates
+/// and rating are worked out, with the other dates and ratings to pick from.
+List<ImpRow> _group(List<MatchRow> ms) {
+  final by = <String, ImpRow>{};
+  final out = <ImpRow>[];
+  for (final m in ms) {
+    final e = m.item as SiteEntry;
+    final key = m.local != null ? 'local:${m.local!.id}' : (m.match != null ? '${m.match!.source}:${m.match!.sourceId}:${e.season ?? ''}' : null);
+    if (key != null && by.containsKey(key)) {
+      by[key]!.entries.add(e);
+      continue;
+    }
+    final r = ImpRow([e], m);
+    if (key != null) by[key] = r;
+    out.add(r);
+  }
+  for (final r in out) {
+    settleRow(r);
+  }
+  return out;
+}
+
+/// Works out a row from its entries (and what you already have).
+void settleRow(ImpRow r) {
+  final es = r.entries;
+  const order = [S.completed, S.progress, S.hold, S.dropped, S.planned];
+  r.status = order.firstWhere((s) => es.any((e) => e.status == s), orElse: () => S.planned);
+  r.dateChoices
+    ..clear()
+    ..addAll({for (final e in es) ...e.dates}.toList()..sort((a, b) => a.rank.compareTo(b.rank)));
+  final best = r.dateChoices.firstOrNull;
+  r.start = best == null ? null : best.start ?? best.end;
+  r.end = best == null ? null : (r.status == S.completed ? best.end ?? best.start : best.end);
+  r.ratingChoices
+    ..clear()
+    ..addAll({for (final e in es) ?e.rating});
+  r.rating = r.ratingChoices.firstOrNull;
+  r.progress = es.map((e) => e.progress).whereType<int>().fold<int?>(null, (a, b) => a == null || b > a ? b : a);
+  r.runs
+    ..clear()
+    ..addAll(es.map((e) => e.runs).fold<List<Run>>([], (a, b) => b.length > a.length ? b : a));
+  r.notes
+    ..clear()
+    ..addAll({for (final e in es) ?e.note});
+  r.season = es.map((e) => e.season).whereType<int>().firstOrNull;
+  r.have = r.m.local ?? (r.m.match == null ? null : st.findBySource(r.m.match!.source, r.m.match!.sourceId));
+  diffRow(r);
+  if (r.section == 'missing') r.include = false;
+}
+
+/// What would change on a title you already have (only what's new or different).
+void diffRow(ImpRow r) {
+  final t = r.have;
+  r.changes = {};
+  if (t == null) return;
+  String day(String? d) => d == null ? 'not set' : fullDayLabel(Day.tryParse(d)!);
+  if (r.status != t.status && !(t.status == S.completed && r.status == S.planned)) r.changes['status'] = (S.tabName(t.status), S.tabName(r.status));
+  if (r.start != null && r.start != t.start?.toString()) r.changes['start'] = (day(t.start?.toString()), day(r.start));
+  if (r.end != null && r.end != t.end?.toString()) r.changes['end'] = (day(t.end?.toString()), day(r.end));
+  if (r.rating != null && r.rating != t.rating) r.changes['rating'] = (t.rating == null ? 'none' : '${t.rating}/10', '${r.rating}/10');
+  if (r.runs.length > t.runs.length) r.changes['runs'] = ('${t.runs.length}', '${r.runs.length}');
+  if (r.progress != null && r.progress! > t.progress) r.changes['progress'] = ('${t.progress}', '${r.progress}');
+  final existingNotes = st.notesOf(t.id).map((n) => n.text).toSet();
+  if (r.notes.any((n) => !existingNotes.contains(n))) r.changes['note'] = ('', r.notes.firstWhere((n) => !existingNotes.contains(n)));
+  for (final k in r.changes.keys) {
+    r.changeOn.putIfAbsent(k, () => true);
+  }
+}
+
+// ---------------------------------------------------------------- the review
+
+class SiteReview extends StatefulWidget {
+  const SiteReview({super.key, required this.site, required this.rows, required this.before});
+  final String site;
+  final List<ImpRow> rows;
+  final int before;
+  @override
+  State<SiteReview> createState() => _SiteReviewState();
+}
+
+/// Presses Apply on the open site review (for the self-test).
+VoidCallback? applyOpenSiteReview;
+
+class _SiteReviewState extends State<SiteReview> {
+  late String section = _count('new') > 0 ? 'new' : (_count('changes') > 0 ? 'changes' : 'missing');
+  final q = TextEditingController();
+
+  int _count(String s) => widget.rows.where((r) => r.section == s).length;
+
+  @override
+  void initState() {
+    super.initState();
+    applyOpenSiteReview = _apply;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.of(context).size;
+    final words = q.text.toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
+    final rows = widget.rows.where((r) => r.section == section && words.every((w) => _name(r).toLowerCase().contains(w) || r.entries.first.name.toLowerCase().contains(w))).toList();
+    final adding = widget.rows.where((r) => r.include && r.section == 'new').length;
+    final changing = widget.rows.where((r) => r.include && r.section == 'changes' && r.changeOn.values.any((v) => v)).length;
+    final leaving = widget.rows.where((r) => !r.include && r.section != 'same').length;
+    final name = importSites[widget.site] ?? widget.site;
+    return Dialog(
+      backgroundColor: tk.panel,
+      insetPadding: EdgeInsets.all(isPhone ? 6 : 24),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(lk.rPanel), side: BorderSide(color: tk.line2)),
+      child: SizedBox(
+        width: isPhone ? size.width - 12 : (size.width - 48).clamp(760, 1400),
+        height: isPhone ? size.height - 12 : (size.height - 48).clamp(500, 940),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Expanded(child: Text('Importing from $name', style: ts(size: 16, w: FontWeight.w700))),
+              IconBtn(Icons.close, tooltip: 'Close without importing (nothing is remembered)', onTap: () => Navigator.pop(context)),
+            ]),
+            Text(
+              'Nothing changes until you press Import. Untick anything to leave it out; what you leave out is remembered too, so the next import from $name skips it.${widget.before > 0 ? ' ${widget.before} titles imported before were skipped.' : ''}',
+              style: ts(c: tk.sec, size: 12.5),
+            ),
+            const SizedBox(height: 10),
+            Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Seg<String>(
+                value: section,
+                items: [
+                  ('new', 'New  ${_count('new')}'),
+                  ('changes', 'More info for ones you have  ${_count('changes')}'),
+                  ('missing', 'Not found  ${_count('missing')}'),
+                  ('same', 'Already up to date  ${_count('same')}'),
+                ],
+                onChanged: (v) => setState(() => section = v),
+              ),
+              SizedBox(width: isPhone ? double.infinity : 220, child: Field(controller: q, hint: 'Search these', icon: Icons.search, onChanged: (_) => setState(() {}))),
+              if (section != 'same') ...[
+                Btn.ghost('Tick all', dense: true, onTap: () => setState(() {
+                      for (final r in rows) {
+                        if (r.section != 'missing' || r.m.match != null) r.include = true;
+                      }
+                    })),
+                Btn.ghost('Untick all', dense: true, onTap: () => setState(() {
+                      for (final r in rows) {
+                        r.include = false;
+                      }
+                    })),
+              ],
+            ]),
+            const SizedBox(height: 8),
+            Expanded(
+              child: rows.isEmpty
+                  ? Center(child: Text(section == 'same' ? 'None.' : 'Nothing here.', style: ts(c: tk.faint)))
+                  : ListView.builder(itemCount: rows.length, itemBuilder: (_, i) => _row(rows[i], i)),
+            ),
+            const SizedBox(height: 10),
+            Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              Text(['$adding to add', '$changing to update', '$leaving left out'].join(' · '), style: ts(c: tk.sec)),
+              Btn.primary('Import', icon: Icons.download_done, onTap: _apply),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  String _name(ImpRow r) => r.have?.name ?? r.m.match?.name ?? r.entries.first.name;
+
+  Widget _row(ImpRow r, int i) {
+    final f = r.m.match;
+    final t = r.have;
+    final e = r.entries.first;
+    final cover = t?.coverUrl ?? f?.cover ?? e.cover ?? '';
+    final media = t?.media ?? f?.media ?? e.media ?? 'movie';
+    final mt = mediaOf(media);
+    final head = Row(children: [
+      if (r.section != 'same')
+        Checkbox(value: r.include, onChanged: r.section == 'missing' && f == null ? null : (v) => setState(() => r.include = v ?? false)),
+      SizedBox(width: 40, height: 60, child: CoverImage(cover, media: media, small: true)),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(_name(r), maxLines: 2, overflow: TextOverflow.ellipsis, style: ts(w: FontWeight.w600, c: f == null && t == null ? tk.danger : null)),
+          Text(
+            [
+              'From ${r.sites}: "${e.name}"${e.year != null ? ' (${e.year})' : ''}${r.season != null ? ' · Season ${r.season}' : ''}',
+              if (t == null && f != null) [f.format ?? mt.name, if (f.year != null) '${f.year}', Lookup.I.byId(f.source)?.name ?? ''].where((x) => x.isNotEmpty).join(' · '),
+              if (t != null) 'In your ${S.tabName(t.status)}',
+              if (r.m.local == null && f != null && r.m.confidence < 0.75) 'check this match',
+            ].join('  ·  '),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: ts(c: r.m.local == null && f != null && r.m.confidence < 0.75 ? tk.warn : tk.faint, size: 11.5),
+          ),
+        ]),
+      ),
+      if (t == null) ...[
+        if (r.m.others.length > 1) Builder(builder: (b) => Btn('Other matches', dense: true, onTap: () => _others(b, r))),
+        const SizedBox(width: 6),
+        Btn('Search', dense: true, icon: Icons.search, onTap: () => _search(r)),
+      ],
+    ]);
+    Widget body;
+    if (r.section == 'changes') {
+      body = Wrap(spacing: 6, runSpacing: 6, children: [
+        for (final c in r.changes.entries)
+          FilterChip(
+            selected: r.changeOn[c.key] ?? true,
+            onSelected: (v) => setState(() => r.changeOn[c.key] = v),
+            label: Text(
+              switch (c.key) {
+                'status' => 'Tab: ${c.value.$1} → ${c.value.$2}',
+                'start' => 'Started: ${c.value.$1} → ${c.value.$2}',
+                'end' => 'Finished: ${c.value.$1} → ${c.value.$2}',
+                'rating' => 'Rating: ${c.value.$1} → ${c.value.$2}',
+                'runs' => 'Earlier ${mt.group == 'read' ? 'reads' : 'watches'}: ${c.value.$1} → ${c.value.$2}',
+                'progress' => 'Progress: ${c.value.$1} → ${c.value.$2} ${mt.units}',
+                _ => 'Add note: "${c.value.$2.length > 40 ? '${c.value.$2.substring(0, 40)}…' : c.value.$2}"',
+              },
+              style: ts(size: 12),
+            ),
+          ),
+        if (r.dateChoices.length > 1) _dateChoice(r),
+        if (r.ratingChoices.length > 1) _ratingChoice(r),
+      ]);
+    } else if (r.section == 'new') {
+      body = _editors(r, mt);
+    } else {
+      body = const SizedBox.shrink();
+    }
+    return Opacity(
+      opacity: r.include || r.section == 'same' ? 1 : 0.5,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 5),
+        padding: const EdgeInsets.fromLTRB(4, 6, 10, 8),
+        decoration: BoxDecoration(color: i.isOdd ? tk.raised.withValues(alpha: 0.5) : tk.raised, borderRadius: BorderRadius.circular(lk.rControl)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          head,
+          if (r.section == 'new' || r.section == 'changes') Padding(padding: EdgeInsets.only(left: isPhone ? 4 : 92, top: 6), child: body),
+        ]),
+      ),
+    );
+  }
+
+  /// The tab, dates, rating and rewatches a new title gets.
+  Widget _editors(ImpRow r, MediaType mt) {
+    Day? d(String? x) => x == null ? null : Day.tryParse(x);
+    Widget date(String label, String? v, void Function(String?) set) => Builder(
+          builder: (b) => Btn('$label ${d(v) == null ? 'not set' : fullDayLabel(d(v)!)}', icon: Icons.event_outlined, dense: true, onTap: () async {
+            final got = await pickDate(b, d(v), label);
+            if (got != null) setState(() => set(got.$1 ? null : got.$2.toString()));
+          }),
+        );
+    return Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      Drop<String>(value: r.status, items: [for (final s in S.all) (s, S.label(s, mt))], onChanged: (v) => setState(() => r.status = v)),
+      date('Started', r.start, (v) => r.start = v),
+      date('Finished', r.end, (v) => r.end = v),
+      Drop<int>(value: r.rating ?? 0, prefix: 'Rating: ', items: [(0, 'none'), for (var n = 10; n >= 1; n--) (n, '$n/10')], onChanged: (v) => setState(() => r.rating = v == 0 ? null : v)),
+      if (r.dateChoices.length > 1) _dateChoice(r),
+      if (r.runs.isNotEmpty) Text('+ ${r.runs.length} earlier ${mt.group == 'read' ? 'read' : 'watch'}${r.runs.length == 1 ? '' : 'es'}', style: ts(c: tk.sec, size: 12)),
+      if (r.progress != null && r.progress! > 0) Text('${r.progress} ${mt.units}', style: ts(c: tk.sec, size: 12)),
+      if (r.notes.isNotEmpty) Tooltip(message: r.notes.first, child: Text('+ note', style: ts(c: tk.sec, size: 12))),
+    ]);
+  }
+
+  /// More than one date for it (a diary date, a check-in, the day rated…): pick one.
+  Widget _dateChoice(ImpRow r) => Builder(
+        builder: (b) => Btn('${r.dateChoices.length} dates found', icon: Icons.event_repeat, dense: true, onTap: () async {
+          final pick = await menuAt(b, [
+            for (var k = 0; k < r.dateChoices.length; k++)
+              (
+                '${r.dateChoices[k].end != null ? fullDayLabel(Day.tryParse(r.dateChoices[k].end)!) : fullDayLabel(Day.tryParse(r.dateChoices[k].start)!)} · ${r.dateChoices[k].label}',
+                Icons.event_outlined,
+                '$k'
+              ),
+          ], width: 380);
+          if (pick == null) return;
+          final c = r.dateChoices[int.parse(pick)];
+          setState(() {
+            r.start = c.start ?? c.end;
+            r.end = r.status == S.completed ? c.end ?? c.start : c.end;
+            diffRow(r);
+          });
+        }),
+      );
+
+  Widget _ratingChoice(ImpRow r) => Builder(
+        builder: (b) => Btn('${r.ratingChoices.length} ratings found', icon: Icons.star_outline, dense: true, onTap: () async {
+          final pick = await menuAt(b, [for (final v in r.ratingChoices) ('$v/10', Icons.star_outline, '$v')], width: 200);
+          if (pick == null) return;
+          setState(() {
+            r.rating = int.parse(pick);
+            diffRow(r);
+          });
+        }),
+      );
+
+  Future<void> _others(BuildContext b, ImpRow r) async {
+    final pick = await menuAt(b, [
+      for (var k = 0; k < r.m.others.length; k++)
+        ('${r.m.others[k].name} · ${[r.m.others[k].format ?? mediaOf(r.m.others[k].media).name, if (r.m.others[k].year != null) '${r.m.others[k].year}'].join(' · ')}', mediaIcon(r.m.others[k].media), '$k'),
+    ], width: 440);
+    if (pick == null) return;
+    setState(() {
+      r.m.match = r.m.others[int.parse(pick)];
+      r.m.confidence = 1;
+      r.m.local = null;
+      settleRow(r);
+      r.include = true;
+    });
+  }
+
+  Future<void> _search(ImpRow r) async {
+    final q0 = await ask(context, 'Search for the right one', initial: r.entries.first.name, confirmLabel: 'Search');
+    if (q0 == null || q0.trim().isEmpty) return;
+    await matchOne(r.m, query: q0);
+    if (!mounted) return;
+    setState(() {
+      settleRow(r);
+      if (r.m.match != null) r.include = true;
+    });
+  }
+
+  void _apply() {
+    final rows = widget.rows;
+    final site = widget.site;
+    Navigator.pop(context);
+    Jobs.I.add(Job('Importing from ${importSites[site] ?? site}', (j) async {
+      var added = 0, updated = 0, left = 0, failed = 0;
+      final memo = st.importMemo();
+      for (var i = 0; i < rows.length; i++) {
+        if (!await j.checkpoint()) break;
+        final r = rows[i];
+        j.progress(i, total: rows.length, detail: _name(r));
+        void remember(String decision, String? id) {
+          for (final e in r.entries) {
+            st.rememberImport(e.site, e.key, decision, titleId: id, memo: memo);
+          }
+        }
+
+        switch (r.section) {
+          case 'same':
+            remember('same', r.have?.id);
+          case 'missing':
+            remember('skipped', null);
+            left++;
+          case 'changes':
+            if (!r.include || !r.changeOn.values.any((v) => v)) {
+              remember('skipped', r.have!.id);
+              left++;
+              break;
+            }
+            st.batch(() {
+              final t = st.title(r.have!.id)!;
+              bool on(String k) => r.changes.containsKey(k) && (r.changeOn[k] ?? true);
+              if (on('status')) st.setStatus(t, r.status);
+              final now = st.title(t.id)!;
+              st.update(now, {
+                if (on('start')) 'start': r.start,
+                if (on('end')) 'end': r.end,
+                if (on('rating')) 'rating': r.rating,
+                if (on('progress')) 'progress': r.progress,
+                if (on('runs')) 'runs': [...now.runs, ...r.runs.skip(now.runs.length)].map((x) => x.toJson()).toList(),
+              }, kind: 'import', source: 'import');
+              if (on('note')) {
+                for (final n in r.notes) {
+                  st.addNote(t.id, n);
+                }
+              }
+              remember('updated', t.id);
+            });
+            updated++;
+          default:
+            if (!r.include) {
+              remember('skipped', null);
+              left++;
+              break;
+            }
+            var f = r.m.match!;
+            try {
+              if (f.source == 'tmdb' && f.media == 'tv' && f.sourceId.split(':').length == 2) {
+                f = await Lookup.I.tmdb.season(f.sourceId.split(':')[1], r.season ?? 1);
+              } else if (!f.detailed) {
+                f = await Lookup.I.details(f);
+              }
+            } catch (e) {
+              failed++;
+            }
+            final have = st.findBySource(f.source, f.sourceId);
+            if (have != null) {
+              remember('same', have.id);
+              continue;
+            }
+            st.batch(() {
+              final id = st.addTitle({
+                ...f.toFields(),
+                if (r.start != null) 'start': r.start,
+                if (r.end != null && r.status == S.completed) 'end': r.end,
+                if (r.rating != null) 'rating': r.rating,
+                if (r.progress != null && r.status != S.completed) 'progress': r.progress,
+                if (r.runs.isNotEmpty) 'runs': [for (final x in r.runs) x.toJson()],
+              }, status: r.status, source: 'import');
+              for (final n in r.notes) {
+                st.addNote(id, n);
+              }
+              remember('added', id);
+            });
+            added++;
+        }
+      }
+      j.progress(rows.length, total: rows.length);
+      final msg = 'Imported from ${importSites[site] ?? site}: $added added, $updated updated, $left left out${failed > 0 ? ' · $failed with fewer details (their lookups failed)' : ''}';
+      toast(msg);
+      return msg;
+    }, canPause: true));
+  }
+}

@@ -12,6 +12,7 @@ import '../core/platform.dart';
 import 'app.dart';
 import 'common.dart';
 import 'cover.dart';
+import 'site_import_page.dart' show SiteImportCards;
 import 'title_panel.dart' show pickDate;
 import 'widgets.dart';
 
@@ -135,12 +136,23 @@ class _ImportDialogState extends State<_ImportDialog> {
         IconBtn(Icons.close, tooltip: 'Close', onTap: () => Navigator.pop(context)),
       ]),
       const SizedBox(height: 4),
-      Text('Vesper reads your lists once and lets you pick which titles to add. Your ratings and progress there aren\'t copied, and nothing is sent back.', style: ts(c: tk.sec)),
+      Text('Everything is read once: nothing syncs with those sites afterwards, and nothing is sent back.', style: ts(c: tk.sec)),
       const SizedBox(height: 12),
       if (loading) ...[Progress(value: null, height: 3), const SizedBox(height: 8)],
       if (error != null) ...[Banner1(icon: Icons.info_outline, lead: 'Hmm', text: error!), const SizedBox(height: 10)],
       Expanded(
         child: ListView(children: [
+          Text('Bring everything over', style: ts(w: FontWeight.w700, size: 15)),
+          const SizedBox(height: 2),
+          Text('Every title with its tab, dates, rating, rewatches and notes. You check what will be added or changed first; titles already imported (or left out) are skipped next time.',
+              style: ts(c: tk.faint, size: 12.5)),
+          const SizedBox(height: 8),
+          SiteImportCards(onDone: () => Navigator.pop(context)),
+          const SizedBox(height: 12),
+          Text('Or pick titles from a list', style: ts(w: FontWeight.w700, size: 15)),
+          const SizedBox(height: 2),
+          Text('Choose which titles to add (to one tab), without their ratings or dates.', style: ts(c: tk.faint, size: 12.5)),
+          const SizedBox(height: 8),
           card('AniList', 'Your anime and manga lists, read by username (the profile must be public).', Row(mainAxisSize: MainAxisSize.min, children: [
             SizedBox(width: 200, child: Field(controller: user, hint: 'Username', onSubmitted: (_) => _load(() => importAniListUser(user.text)))),
             const SizedBox(width: 6),

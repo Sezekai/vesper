@@ -24,6 +24,9 @@ import 'core/platform.dart';
 import 'core/query.dart';
 import 'core/samples.dart';
 import 'core/settings.dart';
+import 'core/recs.dart';
+import 'core/site_import.dart';
+import 'core/lookup.dart';
 import 'core/store.dart';
 import 'core/updates.dart';
 import 'core/sync.dart';
@@ -40,6 +43,7 @@ import 'ui/library_page.dart' show allTab, moveTo, showRandomPick;
 import 'ui/look.dart';
 import 'ui/phone.dart';
 import 'ui/settings_page.dart';
+import 'ui/site_import_page.dart';
 import 'ui/title_panel.dart';
 import 'ui/upcoming_page.dart';
 
@@ -397,6 +401,23 @@ Future<void> _runSelftest() async {
     Settings.I.changed();
     await _screenshot('upcoming-month');
     Settings.I.upcomingMode = 'list';
+    nav.go(PageId.tracking);
+    await _screenshot('tracking');
+    final tracked = s.titles.where((t) => t.start != null || t.end != null).length;
+    check(tracked > 0, 'tracking lists titles with a start or finish date ($tracked)');
+    nav.go(PageId.recs);
+    await _screenshot('recs-local');
+    final before = Recs.I.build(s).length;
+    // The sample titles aren't looked up: give one its AniList entry so the sources have something to go on.
+    s.update(s.title(fr.id)!, {'source': 'anilist', 'sourceId': '154587', 'rating': 10, 'creators': ['Kanehito Yamada'], 'studios': ['MADHOUSE']});
+    Recs.I.refresh(s);
+    for (var n = 0; n < 240 && Recs.I.running; n++) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    final recsAfter = Recs.I.build(s);
+    check(recsAfter.length > before, 'recommendations find more from the sources ($before → ${recsAfter.length})');
+    check(recsAfter.every((r) => r.local == null || s.title(r.local)!.status == S.planned || s.title(r.local)!.status == S.hold), 'recommendations never suggest what you\'ve finished or are on');
+    await _screenshot('recs');
     nav.go(PageId.history);
     await _screenshot('history');
     final gone = s.titles.firstWhere((t) => t.name == 'Saga');
@@ -471,6 +492,54 @@ Future<void> _runSelftest() async {
       unawaited(showImport(ctx));
       await _screenshot('import');
       navKey.currentState?.pop();
+
+      // Bringing everything over from a site: a new title, more info for one you
+      // have, one not found; then the same import again skips them all.
+      Future<void> waitFor(String word) async {
+        for (var k = 0; k < 160 && (Jobs.I.current != null || Jobs.I.queue.isNotEmpty || !Jobs.I.lastResult.contains(word)); k++) {
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+        }
+      }
+
+      try {
+        final (found, _) = await Lookup.I.search('Mushishi', media: 'anime');
+        SiteEntry make(String key, String name, {Found? f, String? status, int? rating, String? end}) {
+          final e = SiteEntry(site: 'letterboxd', key: key, name: name, media: f?.media ?? 'movie', found: f, status: status, rating: rating);
+          if (end != null) e.dates.add(DateChoice('your Letterboxd diary', end: end, rank: 1));
+          if (end != null) e.dates.add(DateChoice('your IMDb check-in', end: '2024-01-02', rank: 4));
+          e.start = end;
+          e.end = end;
+          return e;
+        }
+
+        final batch = SiteBatch('letterboxd', [
+          if (found.isNotEmpty) make('mushi', 'Mushishi', f: found.first, status: S.completed, rating: 9, end: '2024-03-01'),
+          make('arrival', 'Arrival', status: S.completed, rating: 8, end: '2023-05-06'),
+          make('zz', 'Qwxzv Nonexistent Film Title', status: S.completed),
+        ]);
+        startSiteImport(batch);
+        await waitFor('Matched');
+        await _screenshot('site-review');
+        final n0 = s.titles.length;
+        applyOpenSiteReview?.call();
+        await waitFor('Imported from');
+        final arrival = s.titles.firstWhere((t) => t.name == 'Arrival');
+        check(arrival.rating == 8 && arrival.end.toString() == '2023-05-06', 'an import adds the missing rating and date to a title you have (${arrival.f})');
+        if (found.isNotEmpty) {
+          final mu = s.titles.where((t) => t.source == found.first.source && t.sourceId == found.first.sourceId).firstOrNull;
+          check(s.titles.length == n0 + 1 && mu != null && mu.rating == 9 && mu.start.toString() == '2024-03-01' && mu.end.toString() == '2024-03-01',
+              'an import adds a new title with one date as both start and finish (${mu?.f})');
+        }
+        check(s.importMemo().length == batch.entries.length, 'every entry is remembered (${s.importMemo().length})');
+        startSiteImport(batch);
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        check(Jobs.I.current == null && Jobs.I.queue.isEmpty, 'importing the same again skips everything');
+        nav.openSettings('data');
+        await _screenshot('settings-imports');
+        nav.go(PageId.library);
+      } catch (e) {
+        out.writeln('NOTE site import test: $e');
+      }
       unawaited(showBulkAdd(ctx));
       await _screenshot('bulk-add');
       navKey.currentState?.pop();
@@ -544,6 +613,10 @@ Future<void> _runPhoneSelftest() async {
     await _screenshot('phone-list');
     nav.go(PageId.upcoming);
     await _screenshot('phone-upcoming');
+    nav.go(PageId.tracking);
+    await _screenshot('phone-tracking');
+    nav.go(PageId.recs);
+    await _screenshot('phone-recs');
     nav.go(PageId.history);
     await _screenshot('phone-history');
     nav.go(PageId.settings);

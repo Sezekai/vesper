@@ -944,7 +944,8 @@ class RatingBar extends StatelessWidget {
                   margin: const EdgeInsets.only(right: 3),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    gradient: value != null && i <= value! ? lk.grad : null,
+                    // One gradient across all ten boxes: each filled box is its slice.
+                    gradient: value != null && i <= value! ? LinearGradient(colors: [_gradAt((i - 1) / 10), _gradAt(i / 10)]) : null,
                     color: value != null && i <= value! ? null : (h ? tk.raised2 : tk.raised),
                     borderRadius: BorderRadius.circular(lk.rControl),
                   ),
@@ -956,6 +957,19 @@ class RatingBar extends StatelessWidget {
         ),
     ]);
   }
+}
+
+/// The accent gradient's colour at [t] (0 to 1) along its whole length.
+Color _gradAt(double t) {
+  final cs = lk.accent.length == 1 ? [lk.acc, lk.acc] : lk.accent;
+  final stops = [for (var i = 0; i < cs.length; i++) i / (cs.length - 1)];
+  for (var i = 0; i < cs.length - 1; i++) {
+    if (t <= stops[i + 1]) {
+      final span = stops[i + 1] - stops[i];
+      return Color.lerp(cs[i], cs[i + 1], span == 0 ? 0 : ((t - stops[i]) / span).clamp(0, 1))!;
+    }
+  }
+  return cs.last;
 }
 
 class _ProgressBox extends StatefulWidget {

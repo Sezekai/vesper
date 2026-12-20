@@ -18,6 +18,8 @@ import 'add_dialog.dart';
 import 'common.dart';
 import 'look.dart';
 import 'history_page.dart';
+import 'recs_page.dart';
+import 'tracking_page.dart';
 import 'file_add.dart';
 import 'library_page.dart';
 import 'lists_page.dart';
@@ -27,7 +29,7 @@ import 'trash_page.dart';
 import 'upcoming_page.dart';
 import 'widgets.dart';
 
-enum PageId { library, lists, upcoming, history, trash, settings }
+enum PageId { library, lists, upcoming, tracking, recs, history, trash, settings }
 
 /// Where the app is: which screen, which tab, which title is open.
 class Nav extends ChangeNotifier {
@@ -221,6 +223,8 @@ class Nav extends ChangeNotifier {
         PageId.library => tab == allTab ? 'All' : S.tabName(tab),
         PageId.lists => list == null ? 'Lists' : (Store.I.list(list)?.name ?? 'Lists'),
         PageId.upcoming => 'Upcoming',
+        PageId.tracking => 'Tracking',
+        PageId.recs => 'For you',
         PageId.history => 'History',
         PageId.trash => 'Trash',
         PageId.settings => 'Settings',
@@ -494,6 +498,8 @@ class _ShellState extends State<Shell> {
       PageId.library => FileDropArea(status: nav.tab == allTab || nav.tab == S.dropped ? S.planned : nav.tab, child: LibraryPage()),
       PageId.lists => FileDropArea(listId: nav.list, child: ListsPage()),
       PageId.upcoming => UpcomingPage(),
+      PageId.tracking => TrackingPage(),
+      PageId.recs => RecsPage(),
       PageId.history => HistoryPage(),
       PageId.trash => TrashPage(),
       PageId.settings => SettingsPage(),
@@ -758,6 +764,8 @@ class Rail extends StatelessWidget {
           item(Icons.video_library_outlined, 'Library', nav.page == PageId.library, () => nav.go(PageId.library)),
           item(Icons.format_list_numbered, 'Lists', nav.page == PageId.lists, () => nav.go(PageId.lists)),
           item(Icons.event_outlined, 'Upcoming', nav.page == PageId.upcoming, () => nav.go(PageId.upcoming), badge: soon),
+          item(Icons.event_available_outlined, 'Tracking', nav.page == PageId.tracking, () => nav.go(PageId.tracking)),
+          item(Icons.auto_awesome_outlined, 'For you', nav.page == PageId.recs, () => nav.go(PageId.recs)),
           item(Icons.history, 'History', nav.page == PageId.history || nav.page == PageId.trash, () => nav.go(PageId.history)),
           const Spacer(),
           if (Updates.I.available != null) _updateButton(Updates.I.available!),

@@ -10,6 +10,8 @@ import 'common.dart';
 import 'add_dialog.dart';
 import 'app.dart';
 import 'history_page.dart';
+import 'recs_page.dart';
+import 'tracking_page.dart';
 import 'library_page.dart';
 import 'lists_page.dart';
 import 'look.dart';
@@ -42,7 +44,7 @@ class PhoneApp extends StatelessWidget {
   );
 }
 
-const phonePages = [PageId.library, PageId.lists, PageId.upcoming, PageId.history, PageId.settings];
+const phonePages = [PageId.library, PageId.lists, PageId.upcoming, PageId.tracking, PageId.recs, PageId.settings];
 
 class PhoneHome extends StatefulWidget {
   const PhoneHome({super.key});
@@ -101,14 +103,20 @@ class _PhoneHomeState extends State<PhoneHome> with WidgetsBindingObserver {
       listenable: Listenable.merge([Nav.I, Updates.I]),
       builder: (context, _) {
         final nav = Nav.I;
-        final i = nav.page == PageId.trash ? 4 : phonePages.indexOf(nav.page).clamp(0, phonePages.length - 1);
+        final i = nav.page == PageId.trash
+            ? 5
+            : nav.page == PageId.history
+                ? 3
+                : phonePages.indexOf(nav.page).clamp(0, phonePages.length - 1);
         final page = nav.page == PageId.trash
             ? const PhoneBack(label: 'Settings', child: TrashPage())
-            : switch (phonePages[i]) {
+            : switch (nav.page == PageId.history ? PageId.history : phonePages[i]) {
                 PageId.library => const LibraryPage(),
                 PageId.lists => const ListsPage(),
                 PageId.upcoming => const UpcomingPage(),
-                PageId.history => const HistoryPage(),
+                PageId.tracking => const PhoneActivity(history: false),
+                PageId.history => const PhoneActivity(history: true),
+                PageId.recs => const RecsPage(),
                 _ => const PhoneSettings(),
               };
         final title = nav.title;
@@ -144,7 +152,7 @@ class _PhoneHomeState extends State<PhoneHome> with WidgetsBindingObserver {
               selectedIndex: i,
               onDestinationSelected: (n) {
                 nav.closeTitle();
-                if (phonePages[n] == nav.page) {
+                if (phonePages[n] == nav.page || (phonePages[n] == PageId.tracking && nav.page == PageId.history)) {
                   // Tapping the screen you're on goes back to its start.
                   if (nav.page == PageId.lists) nav.list = null;
                   if (nav.page == PageId.settings) nav.settingsPart = '';
@@ -174,9 +182,14 @@ class _PhoneHomeState extends State<PhoneHome> with WidgetsBindingObserver {
                   label: 'Upcoming',
                 ),
                 NavigationDestination(
-                  icon: const Icon(Icons.history),
-                  selectedIcon: Icon(Icons.history, color: lk.acc),
-                  label: 'History',
+                  icon: const Icon(Icons.event_available_outlined),
+                  selectedIcon: Icon(Icons.event_available, color: lk.acc),
+                  label: 'Tracking',
+                ),
+                NavigationDestination(
+                  icon: const Icon(Icons.auto_awesome_outlined),
+                  selectedIcon: Icon(Icons.auto_awesome, color: lk.acc),
+                  label: 'For you',
                 ),
                 NavigationDestination(
                   icon: Badge(isLabelVisible: Updates.I.available != null, backgroundColor: lk.acc, child: const Icon(Icons.settings_outlined)),
@@ -191,6 +204,24 @@ class _PhoneHomeState extends State<PhoneHome> with WidgetsBindingObserver {
       },
     );
   }
+}
+
+/// Tracking and History share a tab on the phone, with a switch at the top.
+class PhoneActivity extends StatelessWidget {
+  const PhoneActivity({super.key, required this.history});
+  final bool history;
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          child: Seg<bool>(
+            value: history,
+            items: const [(false, 'Started and finished'), (true, 'Every change')],
+            onChanged: (v) => Nav.I.go(v ? PageId.history : PageId.tracking),
+          ),
+        ),
+        Expanded(child: history ? const HistoryPage() : const TrackingPage()),
+      ]);
 }
 
 /// A title, over the whole screen.

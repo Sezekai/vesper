@@ -1158,3 +1158,108 @@ bool looksEnglish(String s) {
   final r = w.where(romaji.contains).length;
   return e >= 2 && e > r;
 }
+
+// ---------------------------------------------------------------- recommendations
+
+extension RecLookups on Lookup {
+  /// What a source suggests for people who liked [f] ("if you liked this…").
+  Future<List<Found>> similar(String source, String sourceId) async {
+    switch (source) {
+      case 'anilist':
+        final d = await anilist._q('query(\$id: Int) { Media(id: \$id) { recommendations(perPage: 12, sort: RATING_DESC) { nodes { rating mediaRecommendation { ${AniList._fields} } } } } }', {'id': int.parse(sourceId)});
+        final nodes = ((((d['Media'] as Map?)?['recommendations'] as Map?)?['nodes']) as List?) ?? const [];
+        return [
+          for (final n in nodes)
+            if ((n as Map)['mediaRecommendation'] is Map && ((n['rating'] as num?) ?? 0) >= 0) AniList.parse(n['mediaRecommendation'] as Map),
+        ];
+      case 'tmdb':
+        if (!tmdb.ready) return const [];
+        final parts = sourceId.split(':');
+        final r = await tmdb._get('/${parts[0]}/${parts[1]}/recommendations');
+        return [for (final m in ((r as Map?)?['results'] as List? ?? const []).take(12)) tmdb._parseBasic(m as Map, parts[0])];
+      case 'igdb':
+        if (!igdb.ready) return const [];
+        final r = await igdb._q('games', 'fields similar_games; where id = $sourceId;');
+        final ids = r.isEmpty ? const [] : ((r.first as Map)['similar_games'] as List? ?? const []);
+        if (ids.isEmpty) return const [];
+        final g = await igdb._q('games', '${Igdb._fields}; where id = (${ids.take(12).join(',')}); limit 12;');
+        return [for (final m in g) igdb._parse(m as Map)];
+      default:
+        return const [];
+    }
+  }
+
+  /// Other works by a person or studio, in the media a title of yours came from.
+  Future<List<Found>> worksBy(String who, String media) async {
+    if (media == 'anime' || media == 'manga' || media == 'lightnovel' || media == 'webnovel') {
+      Map d = const {};
+      try {
+        d = await anilist._q('query(\$q: String) { Staff(search: \$q) { staffMedia(perPage: 15, sort: POPULARITY_DESC) { nodes { ${AniList._fields} } } } }', {'q': who});
+      } catch (_) {}
+      final staff = ((((d['Staff'] as Map?)?['staffMedia'] as Map?)?['nodes']) as List?);
+      if (staff != null && staff.isNotEmpty) return [for (final m in staff) AniList.parse(m as Map)];
+      final s = await anilist._q('query(\$q: String) { Studio(search: \$q) { media(perPage: 15, sort: POPULARITY_DESC, isMain: true) { nodes { ${AniList._fields} } } } }', {'q': who});
+      return [for (final m in ((((s['Studio'] as Map?)?['media'] as Map?)?['nodes']) as List? ?? const [])) AniList.parse(m as Map)];
+    }
+    if (media == 'movie' || media == 'tv') {
+      if (!tmdb.ready) return const [];
+      final p = await tmdb._get('/search/person', {'query': who}) as Map?;
+      final people = (p?['results'] as List?) ?? const [];
+      if (people.isEmpty) return const [];
+      final id = (people.first as Map)['id'];
+      final c = await tmdb._get('/person/$id/combined_credits') as Map?;
+      final all = <Map>[for (final x in [...(c?['crew'] as List? ?? const []), ...(c?['cast'] as List? ?? const [])]) x as Map];
+      all.sort((a, b) => ((b['popularity'] as num?) ?? 0).compareTo((a['popularity'] as num?) ?? 0));
+      final seen = <Object?>{};
+      return [
+        for (final m in all)
+          if ((m['media_type'] == 'movie' || m['media_type'] == 'tv') && seen.add('${m['media_type']}${m['id']}') && (m['vote_count'] as num? ?? 0) > 20)
+            tmdb._parseBasic(m, m['media_type'] as String),
+      ].take(15).toList();
+    }
+    if (media == 'book') {
+      final r = await Net.I.getJson(Uri.https('openlibrary.org', '/search.json', {
+        'author': who,
+        'limit': '15',
+        'sort': 'rating',
+        'fields': 'key,title,subtitle,author_name,first_publish_year,cover_i,number_of_pages_median,subject,isbn,language,ratings_average,publisher',
+      }));
+      return [for (final d in ((r as Map?)?['docs'] as List? ?? const [])) openLibrary._parse(d as Map)];
+    }
+    if (media == 'game' && igdb.ready) {
+      final q = who.replaceAll('"', '\\"');
+      final co = await igdb._q('companies', 'fields developed; where name = "$q"; limit 1;');
+      final ids = co.isEmpty ? const [] : ((co.first as Map)['developed'] as List? ?? const []);
+      if (ids.isEmpty) return const [];
+      final g = await igdb._q('games', '${Igdb._fields}; where id = (${ids.take(40).join(',')}) & game_type = (0,8,9,10); sort total_rating_count desc; limit 15;');
+      return [for (final m in g) igdb._parse(m as Map)];
+    }
+    return const [];
+  }
+}
+
+/// A [Found] read back from [Found.toJson].
+Found foundFromJson(Map m) => Found(
+      source: '${m['source'] ?? ''}',
+      sourceId: '${m['sourceId'] ?? ''}',
+      name: '${m['name'] ?? ''}',
+      media: '${m['media'] ?? 'movie'}',
+      altNames: [for (final x in (m['altNames'] as List? ?? const [])) '$x'],
+      release: m['release'] as String?,
+      cover: m['cover'] as String?,
+      banner: m['banner'] as String?,
+      description: (m['description'] as String?) ?? '',
+      genres: [for (final x in (m['genres'] as List? ?? const [])) '$x'],
+      score: _int(m['score']),
+      releaseStatus: m['releaseStatus'] as String?,
+      total: _int(m['total']),
+      volumes: _int(m['volumes']),
+      runtime: _int(m['runtime']),
+      creators: [for (final x in (m['creators'] as List? ?? const [])) '$x'],
+      studios: [for (final x in (m['studios'] as List? ?? const [])) '$x'],
+      platforms: [for (final x in (m['platforms'] as List? ?? const [])) '$x'],
+      country: m['country'] as String?,
+      language: m['language'] as String?,
+      url: m['sourceUrl'] as String?,
+      format: m['format'] as String?,
+    );

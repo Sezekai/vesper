@@ -11,7 +11,11 @@ abstract class T {
   /// A series: the shared page for a book series' books, a light novel's
   /// volumes or a show's seasons (each of those is its own title).
   static const series = 'series';
-  static const all = [category, title, list, note, preset, series];
+
+  /// What an import from another site did with each of its titles (added,
+  /// updated, left out), so the next import skips them.
+  static const imported = 'imported';
+  static const all = [category, title, list, note, preset, series, imported];
 }
 
 /// One record. Its fields live in [f], so every change is recorded field by

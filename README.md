@@ -53,7 +53,7 @@ Vesper can share Docket's Google project: its files in the hidden folder all sta
 
 ### The phone app
 
-The bar along the bottom has **Library, Lists, Upcoming, History and Settings**. The Library has the same tabs (swipe them sideways), types, categories, search, filters and sorts as the PC. Tap a cover to open the title; hold it for the quick actions (one more episode, move to another tab or category, add to a list, select several). The + button adds a title. Settings has the same parts as on the PC, plus the Trash. Back closes the open title, then the list or settings part, then returns to the Library.
+The bar along the bottom has **Library, Lists, Upcoming, Tracking (with History), For you and Settings**. The Library has the same tabs (swipe them sideways), types, categories, search, filters and sorts as the PC. Tap a cover to open the title; hold it for the quick actions (one more episode, move to another tab or category, add to a list, select several). The + button adds a title. Settings has the same parts as on the PC, plus the Trash. Back closes the open title, then the list or settings part, then returns to the Library.
 
 ## First steps
 
@@ -87,6 +87,15 @@ Related titles (sequels, prequels, other seasons, side stories, adaptations, oth
 
 - **Look it up** opens Google Images, Google, NovelUpdates or MangaUpdates in Vesper's own browser. Click a picture to use it as the cover; select text and send it to the description, author, chapters and so on.
 - **Reading link:** give a web novel (or anything read online) the link to where you read it. **Read** opens it inside Vesper; **Save my place** stores the page you're on (closing asks too), and next time Read opens that page. When the page says which chapter it is, Vesper offers to set your progress to it.
+
+## Importing everything from other sites
+
+Import → **Bring everything over** copies your whole IMDb, Letterboxd, Serializd, Backloggd or AniList history once. Nothing stays linked afterwards. Export your data from the site (IMDb: ratings, check-ins and watchlist CSVs; Letterboxd: the export .zip; Serializd and Backloggd: their CSV or JSON exports), choose the files, and check what will be added or changed before you press Import. AniList just needs your username. Titles you added or left out are remembered for each site, so the next import from that site skips them. Settings → Data → Imports from other sites can forget them.
+
+## Tracking and For you
+
+- **Tracking:** every title you've started or finished, listed once, by its later date. You can group it by day, week, month or year, and filter by year, dates, type, started or finished, and rating.
+- **For you:** suggestions from your plan list, sequels and series, people behind what you rated well, and what fans of your favourites liked. All the filters and sorts combine. Find more looks them up again.
 
 ## Upcoming, History, Trash and Stats
 

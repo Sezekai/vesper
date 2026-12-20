@@ -19,6 +19,7 @@ import '../core/paths.dart';
 import '../core/settings.dart';
 import '../core/store.dart';
 import '../core/platform.dart';
+import '../core/site_import.dart' show importSites;
 import '../core/sync.dart';
 import '../core/sync_service.dart';
 import '../core/updates.dart';
@@ -180,6 +181,48 @@ class _SettingsPageState extends State<SettingsPage> {
             ? Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: body)
             : ListView(padding: const EdgeInsets.fromLTRB(12, 0, 12, 40), children: [ConstrainedBox(constraints: const BoxConstraints(maxWidth: 1000), child: body)]),
       ),
+    ]);
+  }
+
+  /// What imports from other sites remember: forget it to import those titles again.
+  Widget _importMemory() {
+    final memo = st.importMemo().values.toList();
+    final sites = {for (final r in memo) '${r.f['site']}'}.toList()..sort();
+    return _section('Imports from other sites',
+        'Each import remembers the titles it added or changed, and the ones you left out, so the next import from that site skips them. Forget them here to be offered them again.', [
+      if (sites.isEmpty) Text('Nothing imported yet.', style: ts(c: tk.faint)),
+      for (final site in sites)
+        Builder(builder: (context) {
+          final mine = memo.where((r) => r.f['site'] == site);
+          int n(String d) => mine.where((r) => r.f['decision'] == d).length;
+          final name = importSites[site] ?? site;
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Wrap(spacing: 10, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              SizedBox(width: 110, child: Text(name, style: ts(w: FontWeight.w600))),
+              Text('${n('added')} added · ${n('updated')} updated · ${n('same')} already there · ${n('skipped')} left out', style: ts(c: tk.sec)),
+              if (n('skipped') > 0)
+                Btn('Forget left out', dense: true, onTap: () {
+                  final k = st.forgetImports(site, decisions: {'skipped'});
+                  toastAction('Forgot $k left-out titles from $name', 'Undo', () => st.undo());
+                  setState(() {});
+                }),
+              if (n('added') + n('updated') + n('same') > 0)
+                Btn('Forget added and updated', dense: true, onTap: () {
+                  final k = st.forgetImports(site, decisions: {'added', 'updated', 'same'});
+                  toastAction('Forgot $k imported titles from $name (they stay in your library)', 'Undo', () => st.undo());
+                  setState(() {});
+                }),
+              Btn.ghost('Forget all', dense: true, onTap: () {
+                final k = st.forgetImports(site);
+                toastAction('Forgot all $k from $name', 'Undo', () => st.undo());
+                setState(() {});
+              }),
+            ]),
+          );
+        }),
+      if (sites.isNotEmpty)
+        Text('Forgetting never removes titles from your library; it only lets the next import offer them again.', style: ts(c: tk.faint, size: 12)),
     ]);
   }
 
@@ -379,6 +422,7 @@ class _SettingsPageState extends State<SettingsPage> {
   String get backupFolder => cfg.backupFolder.isEmpty ? p.join(AppPaths.I.root, 'Backups') : cfg.backupFolder;
 
   Widget _data() => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _importMemory(),
         _section('Full backup', 'Everything: titles, lists, notes, the whole history, your covers and settings. Restoring it on a new PC or phone brings it all back; restoring the same backup twice adds nothing.', [
           Wrap(spacing: 8, runSpacing: 8, children: [
             Btn.primary('Make a backup…', icon: Icons.save_alt, onTap: _exportBackup),

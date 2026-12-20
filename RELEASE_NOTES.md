@@ -1,3 +1,25 @@
+Vesper 1.7.0
+
+- **Bring everything over from IMDb, Letterboxd, Serializd, Backloggd and AniList.** Import → Bring everything over. Choose the export files (or the .zip) from each site, or type your AniList username. It's a one-off copy: nothing stays linked or syncs afterwards.
+  - Everything each site has comes in: status, rating, start and finish dates, rewatches, progress, notes and the platform.
+  - IMDb: your ratings, check-ins and watchlist are read together. A check-in date is used when there's no other date. When there are several dates you choose which one to use.
+  - A title with only one date gets it as both its start and its finish.
+  - Before anything changes you see every title in four groups: New, More info for ones you have (dates, ratings and other details, each one ticked separately), Not found, and Already up to date. Untick anything to leave it out. If a match is wrong, pick another match or search for the right one.
+  - Vesper remembers what came from each site, both what you added and what you left out. Importing from the same site again skips those titles. Settings → Data → Imports from other sites lets you forget either group (or both) for each site, so they can come in again.
+- **Tracking** (new, beside History): every title you've started or finished, listed once, by its later date (the finish if it has one, otherwise the start).
+  - Group by All, Day, Week, Month or Year.
+  - Filter by year, a date range, media type, started or finished, or your rating, and search. All of these can be combined.
+  - On the phone, Tracking and History share a tab.
+- **For you** (new): suggestions for what to watch, read or play next.
+  - Your plan list and anything on hold.
+  - Sequels, other seasons and the next volumes in your series.
+  - More by the directors, writers, authors and studios behind things you rated well.
+  - What fans of your best-rated titles liked (from AniList, TMDB and IGDB). Your ratings decide how much each one counts.
+  - Find more looks the suggestions up again.
+  - Add anything straight to any tab, or look at it first. Hide what you're not interested in.
+  - Filter by in your library or not, where the suggestion came from, media type, genres, length, release years, rating and release status. Sort by best match, rating, newest, oldest, shortest, longest or name. Filters and sorting all combine.
+- Your rating boxes now share one gradient that runs across all ten boxes, instead of a separate gradient in each box.
+
 Vesper 1.6.0
 
 - **Add from a log of what you've watched or read.** Drop a .txt like your "Media Consumed" note on the Library or the Add dialog (or use From a file…, or paste it into Add many at once). Each line like `[W] Beast Games. S:21/12/24. F:14/02/25. 8/10` becomes a title:
