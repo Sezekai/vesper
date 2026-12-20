@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' hide Title;
 
+import '../core/jobs.dart';
 import '../core/model.dart';
 import '../core/store.dart';
 import '../core/sync_service.dart';
@@ -137,7 +138,9 @@ class _PhoneHomeState extends State<PhoneHome> with WidgetsBindingObserver {
                     child: const Icon(Icons.add, size: 28),
                   )
                 : null,
-            bottomNavigationBar: NavigationBar(
+            bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
+              const PhoneJobBar(),
+              NavigationBar(
               selectedIndex: i,
               onDestinationSelected: (n) {
                 nav.closeTitle();
@@ -180,6 +183,7 @@ class _PhoneHomeState extends State<PhoneHome> with WidgetsBindingObserver {
                   selectedIcon: Icon(Icons.settings, color: lk.acc),
                   label: 'Settings',
                 ),
+            ]),
               ],
             ),
           ),
@@ -372,4 +376,43 @@ class PhoneBack extends StatelessWidget {
       Expanded(child: child),
     ],
   );
+}
+
+/// What's running (matching, adding, syncing a big batch…): a bar, the
+/// percentage, time gone and time left, above the bottom bar.
+class PhoneJobBar extends StatefulWidget {
+  const PhoneJobBar({super.key});
+  @override
+  State<PhoneJobBar> createState() => _PhoneJobBarState();
+}
+
+class _PhoneJobBarState extends State<PhoneJobBar> {
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Jobs.I,
+        builder: (context, _) {
+          final j = Jobs.I.current;
+          if (j == null) return const SizedBox.shrink();
+          final f = j.fraction;
+          final left = j.timeLeft;
+          return Container(
+            color: tk.panel,
+            padding: const EdgeInsets.fromLTRB(14, 8, 6, 6),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                Expanded(child: Text(j.name, style: ts(w: FontWeight.w600, size: 13), overflow: TextOverflow.ellipsis)),
+                Text(f == null ? '' : '${(f * 100).floor()}%', style: ts(tab: true, w: FontWeight.w700)),
+                IconBtn(Icons.stop_circle_outlined, tooltip: 'Stop', onTap: Jobs.I.stop),
+              ]),
+              Progress(value: f),
+              const SizedBox(height: 4),
+              Text(
+                '${j.detail.isEmpty ? '' : '${j.detail} · '}${formatDuration(j.elapsed)} gone${left == null ? '' : ' · ${humanLeft(left)}'}',
+                style: ts(c: tk.faint, size: 11.5, tab: true),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ]),
+          );
+        },
+      );
 }

@@ -1,3 +1,13 @@
+Vesper 1.6.0
+
+- **Add from a log of what you've watched or read.** Drop a .txt like your "Media Consumed" note on the Library or the Add dialog (or use From a file…, or paste it into Add many at once). Each line like `[W] Beast Games. S:21/12/24. F:14/02/25. 8/10` becomes a title:
+  - a start and a finish: Completed, with both dates and the rating;
+  - only a start: In Progress from that day;
+  - only a finish: Completed, started and finished that day.
+  - [W] searches only things you watch, [R] things you read, [P] games. "Season 2" at the end picks that season.
+- Before anything is added you see every match with its tab, start and finish dates and rating, and can change any of them, pick another match or search again, or skip it. Titles already in your library are updated to the log's tab, dates and rating instead of added again.
+- The phone shows what's running (matching, adding…) above the bottom bar, with a progress bar, percentage, time gone and time left.
+
 Vesper 1.5.1
 
 - Fixed: adding from a file could leave the "Reading files" window stuck on Done. A drop reached both the Add dialog and the Library under it, so the file was read twice; it's now read once, and the window always closes itself.

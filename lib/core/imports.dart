@@ -11,8 +11,18 @@ import 'settings.dart';
 
 /// One title on another site's list, before it's matched and added.
 class ImportItem {
-  ImportItem({required this.name, this.media, this.year, this.list = '', this.found, this.cover, this.ref});
+  ImportItem({required this.name, this.media, this.year, this.list = '', this.found, this.cover, this.ref, this.group, this.season, this.status, this.start, this.end, this.rating});
   final String name;
+
+  /// From a log of what you've watched or read ("[W] Dune. S:01/02/25. F:03/02/25. 8/10"):
+  /// watch, read or play (to narrow the search), the season, the tab, dates and rating.
+  final String? group;
+  int? season;
+  String? status;
+  String? start;
+  String? end;
+  int? rating;
+  bool get logged => status != null;
 
   /// The type, when the site says (null: guess).
   String? media;
@@ -105,15 +115,90 @@ Future<ImportBatch> importFile(String path) async {
 }
 
 /// One title per line (bulk add). "Title (2015)" and "Title, 2015" keep the year.
+/// A log of what you've finished ("[W] Title. S:21/12/24. F:14/02/25. 8/10")
+/// keeps the dates and rating too.
 ImportBatch textList(String text) {
   final items = <ImportItem>[];
+  var logged = 0;
   for (var line in const LineSplitter().convert(text)) {
-    line = line.trim().replaceFirst(RegExp(r'^([-*•]|\d+[.)])\s+'), '');
+    line = line.trim().replaceFirst(RegExp(r'^([-*•·]|\d+[.)])\s*'), '');
     if (line.isEmpty || line.startsWith('#')) continue;
+    final log = parseLogLine(line);
+    if (log != null) {
+      items.add(log);
+      if (log.logged || log.group != null) logged++;
+      continue;
+    }
     final (n, y) = splitYear(line);
     items.add(ImportItem(name: n, year: y));
   }
+  // A log: lines that aren't entries (a heading like "Media Consumed") go.
+  if (logged > 0 && logged >= items.length / 2) {
+    items.removeWhere((i) => !i.logged && i.group == null);
+    return ImportBatch('your log', items);
+  }
   return ImportBatch('List', items);
+}
+
+/// "[W] Beast Games. S:21/12/24. F:14/02/25. 8/10" → the title, watched,
+/// started and finished on those days, rated 8. Only a start: in progress.
+/// Only a finish: finished (and started) that day. Null when the line has no
+/// dates or rating.
+ImportItem? parseLogLine(String line) {
+  var s = line.trim();
+  String? group;
+  final tag = RegExp(r'^[\[(]([A-Za-z]{1,2})[\])]\s*').firstMatch(s);
+  if (tag != null) {
+    group = switch (tag.group(1)!.toUpperCase()) {
+      'W' || 'TV' || 'M' || 'A' => 'watch',
+      'R' || 'B' || 'LN' || 'WN' => 'read',
+      'P' || 'G' => 'play',
+      _ => null,
+    };
+    s = s.substring(tag.end);
+  }
+  const date = r'(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})';
+  String? day(RegExpMatch? m) {
+    if (m == null) return null;
+    final d = int.parse(m.group(1)!), mo = int.parse(m.group(2)!);
+    var y = int.parse(m.group(3)!);
+    if (y < 100) y += 2000;
+    if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+    return '$y-${'$mo'.padLeft(2, '0')}-${'$d'.padLeft(2, '0')}';
+  }
+
+  final sm = RegExp(r'\b(?:S|Started|Start)\s*[:=]\s*' + date, caseSensitive: false).firstMatch(s);
+  final fm = RegExp(r'\b(?:F|E|Finished|Finish|End|Ended)\s*[:=]\s*' + date, caseSensitive: false).firstMatch(s);
+  final rm = RegExp(r'(?:^|[\s.,;])(\d{1,2}(?:\.\d)?)\s*/\s*10\b').allMatches(s).lastOrNull;
+  if (sm == null && fm == null && rm == null) {
+    // "[W] Something." with nothing else: still from the log, just not finished.
+    if (group == null) return null;
+    final (n, y) = splitYear(s.replaceFirst(RegExp(r'[\s.,;:–-]+$'), ''));
+    return n.isEmpty ? null : ImportItem(name: n, year: y, group: group);
+  }
+  // The title is what comes before the first date or rating.
+  final cut = [sm?.start, fm?.start, rm?.start].whereType<int>().fold<int>(s.length, (a, b) => b < a ? b : a);
+  var name = s.substring(0, cut).trim().replaceFirst(RegExp(r'[\s.,;:–-]+$'), '').trim();
+  int? season;
+  final se = RegExp(r'\s*[:,-]?\s*\b(?:Season|Series)\s*(\d{1,3})\s*$', caseSensitive: false).firstMatch(name);
+  if (se != null && se.start > 0) {
+    season = int.parse(se.group(1)!);
+    name = name.substring(0, se.start).trim();
+  }
+  if (name.isEmpty) return null;
+  final start = day(sm), end = day(fm);
+  final rating = rm == null ? null : double.parse(rm.group(1)!).round().clamp(1, 10);
+  final (n, y) = splitYear(name);
+  return ImportItem(
+    name: n,
+    year: y,
+    group: group,
+    season: season,
+    status: end == null && start != null ? 'progress' : 'completed',
+    start: start ?? end,
+    end: end,
+    rating: rating,
+  );
 }
 
 /// "Dune (2021)" → ("Dune", 2021).

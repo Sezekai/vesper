@@ -9,12 +9,14 @@ import 'package:path/path.dart' as p;
 import 'package:pdfrx/pdfrx.dart';
 
 import '../core/file_info.dart';
+import '../core/imports.dart' show textList;
 import '../core/jobs.dart';
 import '../core/log.dart';
 import '../core/model.dart';
 import '../core/paths.dart';
 import 'app.dart';
 import 'edit_dialog.dart';
+import 'import_page.dart' show matchThenReview;
 import 'widgets.dart';
 
 /// Reads [paths] (EPUB, PDF, images, notes…) and opens each one to check and
@@ -36,8 +38,23 @@ Future<void> addFromFiles(BuildContext context, List<String> paths,
 final _running = <String>{};
 
 Future<void> _addFromFiles(BuildContext context, List<String> paths, {required String status, String? category, String? listId, String? media}) async {
-  final files = [for (final f in paths) if (File(f).existsSync()) f];
+  var files = [for (final f in paths) if (File(f).existsSync()) f];
   if (files.isEmpty) return toast('Those files couldn\'t be opened.', ToastKind.error);
+  // A text file that's a log of what you've watched or read ("[W] Title.
+  // S:01/02/25. F:03/02/25. 8/10" per line): every entry, matched and checked.
+  final logs = <String>[];
+  for (final f in files) {
+    if (!const {'.txt', '.md', '.markdown'}.contains(p.extension(f).toLowerCase())) continue;
+    try {
+      final b = textList(await File(f).readAsString());
+      if (b.site == 'your log' && b.items.length >= 2) {
+        logs.add(f);
+        matchThenReview(b.items, from: p.basename(f), status: S.completed, listId: listId);
+      }
+    } catch (_) {}
+  }
+  files = files.where((f) => !logs.contains(f)).toList();
+  if (files.isEmpty) return;
 
   final infos = await _readAll(context, files);
   if (infos == null || infos.isEmpty) return;

@@ -440,6 +440,34 @@ Future<void> _runSelftest() async {
         s.delete(got);
         s.purgeTrash(all: true);
       }
+      // A .txt log of what you've watched: matched, then every row's tab, dates and rating to check.
+      final logFile = File(p.join(AppPaths.I.cache, 'selftest-files', 'Media Consumed.txt'))
+        ..writeAsStringSync('Media Consumed\n'
+            '• [W] Re:Monster. S:25/04/25. F:28/04/25. 8/10\n'
+            '• [W] I Parry Everything. S:10/05/25. F:11/05/25. 8/10\n'
+            '• [W] Tales of Wedding Rings.  S:14/08/25. F:07/09/25. 6/10\n'
+            '• [W] Fate/Grand Order: First Order. F:23/09/25. 8/10\n'
+            '• [W] The 100 Girlfriends Who Really, Really, Really, Really, Really Love You Season 2. S:29/09/25. F:06/10/25. 9/10\n'
+            '• [W] Frieren. S:14/10/25.\n');
+      unawaited(addFromFiles(ctx, [logFile.path]));
+      for (var k = 0; k < 120 && (Jobs.I.current != null || Jobs.I.queue.isNotEmpty || !Jobs.I.lastResult.startsWith('Matched')); k++) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+      await _screenshot('log-review');
+      out.writeln('NOTE log import: ${Jobs.I.lastResult}');
+      if (Jobs.I.lastResult.contains('Matched')) {
+        addOpenReview?.call();
+        for (var k = 0; k < 120 && (Jobs.I.current != null || !Jobs.I.lastResult.contains('dates and ratings')); k++) {
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+        }
+        final tw = s.titles.where((t) => t.name.contains('Wedding Rings')).firstOrNull;
+        check(tw != null && tw.status == S.completed && tw.start.toString() == '2025-08-14' && tw.end.toString() == '2025-09-07' && tw.rating == 6,
+            'a log line is added to Completed with its dates and rating (${tw?.f})');
+        final fz = s.titles.where((t) => t.name.startsWith('Frieren')).toList();
+        check(fz.any((t) => t.status == S.progress), 'a log line with only a start goes to In Progress');
+      } else {
+        navKey.currentState?.pop();
+      }
       unawaited(showImport(ctx));
       await _screenshot('import');
       navKey.currentState?.pop();
@@ -536,6 +564,15 @@ Future<void> _runPhoneSelftest() async {
       final files = await _sampleFiles();
       unawaited(addFromFiles(ctx, [files.first]));
       await _screenshot('phone-file');
+      navKey.currentState?.pop();
+      final logFile = File(p.join(AppPaths.I.cache, 'selftest-files', 'log.txt'))
+        ..writeAsStringSync('• [W] Re:Monster. S:25/04/25. F:28/04/25. 8/10\n• [W] Frieren. S:14/10/25.\n• [W] Tales of Wedding Rings. F:07/09/25. 6/10\n');
+      unawaited(addFromFiles(ctx, [logFile.path]));
+      await _screenshot('phone-matching');
+      for (var k = 0; k < 120 && (Jobs.I.current != null || !Jobs.I.lastResult.startsWith('Matched')); k++) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+      await _screenshot('phone-log-review');
       navKey.currentState?.pop();
       await Future<void>.delayed(const Duration(milliseconds: 300));
     }

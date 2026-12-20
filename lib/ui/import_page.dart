@@ -2,14 +2,17 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart' hide Title;
 
+import '../core/dates.dart';
 import '../core/imports.dart';
 import '../core/jobs.dart';
 import '../core/lookup.dart';
 import '../core/model.dart';
 import '../core/net.dart';
+import '../core/platform.dart';
 import 'app.dart';
 import 'common.dart';
 import 'cover.dart';
+import 'title_panel.dart' show pickDate;
 import 'widgets.dart';
 
 // ---------------------------------------------------------------- importing from other sites
@@ -390,9 +393,27 @@ Future<void> matchOne(MatchRow r, {String? query}) async {
       return;
     }
     final media = it.media;
-    final (results, note) = await Lookup.I.search(media == 'book' && it.name.contains(' — ') ? '$name ${it.name.split(' — ').last}' : name, media: media);
+    var (results, note) = await Lookup.I.search(media == 'book' && it.name.contains(' — ') ? '$name ${it.name.split(' — ').last}' : name, media: media);
+    // From a log: "Season 2" of an anime is its own entry; a TV show's seasons are added later.
+    if (query == null && it.season != null && it.season! > 1) {
+      try {
+        final (more, _) = await Lookup.I.search('$name Season ${it.season}', media: media);
+        results = [...more.where((f) => f.media == 'anime'), ...results.where((f) => !more.any((m) => m.source == f.source && m.sourceId == f.sourceId))];
+      } catch (_) {}
+    }
+    // [W] watched, [R] read, [P] played: only those kinds.
+    if (it.group != null) {
+      final same = results.where((f) => mediaOf(f.media).group == it.group).toList();
+      if (same.isNotEmpty) results = same;
+    }
     r.others = results.take(12).toList();
-    final (best, conf) = bestMatch(name, results, year: query == null ? it.year : null);
+    final seasonName = it.season != null && it.season! > 1 ? '$name Season ${it.season}' : name;
+    var (best, conf) = bestMatch(name, results, year: query == null ? it.year : null);
+    if (seasonName != name) {
+      final anime = results.where((f) => f.media == 'anime').toList();
+      final (b2, c2) = bestMatch(seasonName, anime);
+      if (b2 != null && c2 >= conf - 0.05) (best, conf) = (b2, c2);
+    }
     r.match = best;
     r.confidence = query != null && best != null ? 1 : conf;
     if (best == null) r.error = note ?? 'Nothing found.';
@@ -411,6 +432,9 @@ class _Review extends StatefulWidget {
   State<_Review> createState() => _ReviewState();
 }
 
+/// Presses Add on the open review (for the self-test).
+VoidCallback? addOpenReview;
+
 class _ReviewState extends State<_Review> {
   late String status = widget.status;
   String? category;
@@ -421,11 +445,12 @@ class _ReviewState extends State<_Review> {
   void initState() {
     super.initState();
     category = st.defaultCategory(status);
+    addOpenReview = _add;
     // Already in the library: not added again. Going into a list, they're still put in it.
     for (final r in widget.rows) {
       final f = r.match;
       if (f != null && st.findBySource(f.source, f.sourceId) != null) r.local ??= st.findBySource(f.source, f.sourceId);
-      if (r.local != null && widget.listId == null) r.skip = true;
+      if (r.local != null && widget.listId == null && !r.item.logged) r.skip = true;
     }
   }
 
@@ -438,6 +463,8 @@ class _ReviewState extends State<_Review> {
           _ => true,
         }).toList();
     final adding = widget.rows.where((r) => !r.skip && r.local == null && r.match != null).length;
+    final updating = widget.rows.where((r) => !r.skip && r.local != null && r.item.logged).length;
+    final log = widget.rows.isNotEmpty && widget.rows.every((r) => r.item.logged || r.item.group != null);
     final listed = widget.rows.where((r) => !r.skip && (r.local != null || r.match != null)).length;
     final cats = st.categoriesOf(status);
     if (category != null && !cats.any((c) => c.id == category)) category = st.defaultCategory(status);
@@ -445,25 +472,37 @@ class _ReviewState extends State<_Review> {
     final unsure = widget.rows.where((r) => r.local == null && (r.match == null || r.confidence < 0.75)).length;
     return Dialog(
       backgroundColor: tk.panel,
-      insetPadding: const EdgeInsets.all(24),
+      insetPadding: EdgeInsets.all(isPhone ? 6 : 24),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(lk.rPanel), side: BorderSide(color: tk.line2)),
       child: SizedBox(
-        width: (size.width - 48).clamp(700, 1300),
-        height: (size.height - 48).clamp(480, 900),
+        width: isPhone ? size.width - 12 : (size.width - 48).clamp(700, 1300),
+        height: isPhone ? size.height - 12 : (size.height - 48).clamp(480, 900),
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
-              Text('Check the matches', style: ts(size: 16, w: FontWeight.w700)),
-              const SizedBox(width: 10),
+            if (isPhone) ...[
+              Row(children: [
+                Expanded(child: Text('Check the matches', style: ts(size: 16, w: FontWeight.w700))),
+                IconBtn(Icons.close, tooltip: 'Close without adding', onTap: () => Navigator.pop(context)),
+              ]),
               Text('${widget.rows.length} from ${widget.from} · $unsure to check', style: ts(c: tk.faint)),
-              const Spacer(),
+              const SizedBox(height: 6),
               Seg<String>(value: show, items: [('all', 'All'), ('check', 'To check  $unsure'), ('sure', 'Sure')], onChanged: (v) => setState(() => show = v)),
-              const SizedBox(width: 8),
-              IconBtn(Icons.close, tooltip: 'Close without adding', onTap: () => Navigator.pop(context)),
-            ]),
+            ] else
+              Row(children: [
+                Text('Check the matches', style: ts(size: 16, w: FontWeight.w700)),
+                const SizedBox(width: 10),
+                Text('${widget.rows.length} from ${widget.from} · $unsure to check', style: ts(c: tk.faint)),
+                const Spacer(),
+                Seg<String>(value: show, items: [('all', 'All'), ('check', 'To check  $unsure'), ('sure', 'Sure')], onChanged: (v) => setState(() => show = v)),
+                const SizedBox(width: 8),
+                IconBtn(Icons.close, tooltip: 'Close without adding', onTap: () => Navigator.pop(context)),
+              ]),
             const SizedBox(height: 4),
-            Text('Nothing is added until you press Add. Pick another match from the list, search again, or skip. TV shows are added as their first season; the other seasons are linked to it.',
+            Text(
+                log
+                    ? 'Nothing is added until you press Add. Check each match (pick another, search again or skip), and its tab, dates and rating. TV shows are added as the season on the row.'
+                    : 'Nothing is added until you press Add. Pick another match from the list, search again, or skip. TV shows are added as their first season; the other seasons are linked to it.',
                 style: ts(c: tk.sec, size: 12.5)),
             const SizedBox(height: 10),
             Expanded(
@@ -474,9 +513,13 @@ class _ReviewState extends State<_Review> {
             ),
             const SizedBox(height: 10),
             Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              Text('Add to', style: ts(c: tk.sec)),
-              Seg<String>(value: status, items: [for (final s in S.all) (s, S.tabName(s))], onChanged: (v) => setState(() => status = v)),
-              if (cats.isNotEmpty)
+              if (log)
+                Text('Each goes to the tab on its row, with its dates and rating.', style: ts(c: tk.sec))
+              else ...[
+                Text('Add to', style: ts(c: tk.sec)),
+                Seg<String>(value: status, items: [for (final s in S.all) (s, S.tabName(s))], onChanged: (v) => setState(() => status = v)),
+              ],
+              if (cats.isNotEmpty && !log)
                 Drop<String>(value: category ?? '', prefix: 'Category: ', items: [('', 'No category'), for (final c in cats) (c.id, c.name)], onChanged: (v) => setState(() => category = v.isEmpty ? null : v)),
               Drop<String>(
                 value: listId ?? '',
@@ -495,9 +538,11 @@ class _ReviewState extends State<_Review> {
               ),
               const SizedBox(width: 20),
               Btn.primary(
-                listId != null ? (listed == 0 ? 'Add' : 'Put $listed in the list ($adding new)') : (adding == 0 ? 'Add' : 'Add $adding titles'),
+                listId != null
+                    ? (listed == 0 ? 'Add' : 'Put $listed in the list ($adding new)')
+                    : (adding + updating == 0 ? 'Add' : ['Add $adding titles', if (updating > 0) 'update $updating'].join(', ')),
                 icon: Icons.add,
-                onTap: (listId != null ? listed : adding) == 0 ? null : _add,
+                onTap: (listId != null ? listed : adding + updating) == 0 ? null : _add,
               ),
             ]),
           ]),
@@ -507,6 +552,7 @@ class _ReviewState extends State<_Review> {
   }
 
   Widget _row(MatchRow r, int i) {
+    if (isPhone) return _phoneRow(r, i);
     final local = r.local;
     final f = r.match;
     final conf = r.confidence;
@@ -522,19 +568,21 @@ class _ReviewState extends State<_Review> {
                 : conf >= 0.5
                     ? ('Check', tk.warn)
                     : ('Unsure', tk.danger);
+    final logged = r.item.logged || r.item.group != null;
     return Opacity(
       opacity: r.skip ? 0.45 : 1,
       child: Container(
-        height: 78,
+        height: logged ? 118 : 78,
         margin: const EdgeInsets.only(bottom: 4),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(color: i.isOdd ? tk.raised.withValues(alpha: 0.5) : tk.raised, borderRadius: BorderRadius.circular(lk.rControl)),
-        child: Row(children: [
+        child: Column(children: [
+          SizedBox(height: 66, child: Row(children: [
           SizedBox(
             width: 250,
             child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(r.item.name.isEmpty ? (r.item.ref ?? '') : r.item.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: ts(w: FontWeight.w600)),
-              Text([if (r.item.year != null) '${r.item.year}', if (r.item.media != null) mediaOf(r.item.media!).name, if (r.item.list.isNotEmpty) r.item.list].join(' · '),
+              Text([if (r.item.season != null) 'Season ${r.item.season}', if (r.item.year != null) '${r.item.year}', if (r.item.media != null) mediaOf(r.item.media!).name, if (r.item.list.isNotEmpty) r.item.list].join(' · '),
                   maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(c: tk.faint, size: 11.5)),
             ]),
           ),
@@ -564,7 +612,25 @@ class _ReviewState extends State<_Review> {
           const SizedBox(width: 8),
           if (r.others.length > 1)
             Builder(
-              builder: (b) => Btn('Other matches', dense: true, onTap: () async {
+              builder: (b) => Btn('Other matches', dense: true, onTap: () => _otherMatches(b, r)),
+            ),
+          const SizedBox(width: 6),
+          Btn('Search again', dense: true, onTap: () async {
+            final q = await ask(context, 'Search again', initial: r.item.name.split(' — ').first, confirmLabel: 'Search');
+            if (q == null || q.isEmpty) return;
+            await matchOne(r, query: q);
+            if (mounted) setState(() => r.skip = false);
+          }),
+          const SizedBox(width: 6),
+          Btn.ghost(r.skip ? 'Add it' : 'Skip', dense: true, onTap: () => setState(() => r.skip = !r.skip)),
+          ])),
+          if (logged) ...[const SizedBox(height: 6), _logControls(r)],
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _otherMatches(BuildContext b, MatchRow r) async {
                 final pick = await popupAt<Found>(
                   b,
                   (c) => SizedBox(
@@ -600,17 +666,99 @@ class _ReviewState extends State<_Review> {
                     r.skip = false;
                   });
                 }
-              }),
-            ),
-          const SizedBox(width: 6),
-          Btn('Search again', dense: true, onTap: () async {
-            final q = await ask(context, 'Search again', initial: r.item.name.split(' — ').first, confirmLabel: 'Search');
-            if (q == null || q.isEmpty) return;
-            await matchOne(r, query: q);
-            if (mounted) setState(() => r.skip = false);
+  }
+
+  Future<void> _searchAgain(MatchRow r) async {
+    final q = await ask(context, 'Search again', initial: r.item.name.split(' — ').first, confirmLabel: 'Search');
+    if (q == null || q.isEmpty) return;
+    await matchOne(r, query: q);
+    if (mounted) setState(() => r.skip = false);
+  }
+
+  /// A log entry's tab, dates, rating (and season): change any before adding.
+  Widget _logControls(MatchRow r) {
+    final it = r.item;
+    final mt = mediaOf(r.local?.media ?? r.match?.media ?? (it.group == 'read' ? 'book' : it.group == 'play' ? 'game' : 'tv'));
+    Day? d(String? x) => x == null ? null : Day.tryParse(x);
+    Widget date(String label, String? v, void Function(String?) set) => Builder(
+          builder: (b) => Btn(
+            '$label ${d(v) == null ? 'not set' : fullDayLabel(d(v)!)}',
+            icon: Icons.event_outlined,
+            dense: true,
+            onTap: () async {
+              final got = await pickDate(b, d(v), label);
+              if (got == null) return;
+              setState(() => set(got.$1 ? null : got.$2.toString()));
+            },
+          ),
+        );
+    final isShow = r.local == null && r.match?.source == 'tmdb' && r.match?.media == 'tv';
+    return Padding(
+      padding: EdgeInsets.only(left: isPhone ? 0 : 260),
+      child: Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Drop<String>(
+          value: it.status ?? S.planned,
+          items: [for (final s in S.all) (s, S.label(s, mt))],
+          onChanged: (v) => setState(() {
+            it.status = v;
+            if (v == S.completed && it.end == null) it.end = it.start ?? Day.today().toString();
+            if (v == S.progress) it.start ??= Day.today().toString();
           }),
-          const SizedBox(width: 6),
-          Btn.ghost(r.skip ? 'Add it' : 'Skip', dense: true, onTap: () => setState(() => r.skip = !r.skip)),
+        ),
+        const SizedBox(width: 8),
+        date('Started', it.start, (v) => it.start = v),
+        const SizedBox(width: 6),
+        date('Finished', it.end, (v) => it.end = v),
+        const SizedBox(width: 8),
+        Drop<int>(
+          value: it.rating ?? 0,
+          prefix: 'Rating: ',
+          items: [(0, 'none'), for (var n = 10; n >= 1; n--) (n, '$n/10')],
+          onChanged: (v) => setState(() => it.rating = v == 0 ? null : v),
+        ),
+        if (isShow) ...[
+          const SizedBox(width: 8),
+          Btn('Season ${it.season ?? 1}', dense: true, onTap: () async {
+            final v = await ask(context, 'Which season?', initial: '${it.season ?? 1}', confirmLabel: 'Use');
+            final n = int.tryParse(v ?? '');
+            if (n != null && n > 0) setState(() => it.season = n);
+          }),
+        ],
+        if (r.local != null) Text('Already in your library: updated to these.', style: ts(c: lk.acc, size: 11.5)),
+      ]),
+    );
+  }
+
+  /// The phone: the match on top, the buttons and (for a log) its tab, dates and rating under it.
+  Widget _phoneRow(MatchRow r, int i) {
+    final local = r.local;
+    final f = r.match;
+    final logged = r.item.logged || r.item.group != null;
+    return Opacity(
+      opacity: r.skip ? 0.45 : 1,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 6),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(color: i.isOdd ? tk.raised.withValues(alpha: 0.5) : tk.raised, borderRadius: BorderRadius.circular(lk.rControl)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            SizedBox(width: 40, height: 60, child: CoverImage(local?.coverUrl ?? f?.cover ?? '', media: local?.media ?? f?.media ?? '', small: true)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(local?.name ?? f?.name ?? (r.error ?? 'Nothing found'), maxLines: 2, overflow: TextOverflow.ellipsis, style: ts(w: FontWeight.w600, c: local == null && f == null ? tk.danger : null)),
+                Text('From the file: ${r.item.name}${r.item.season != null ? ' · Season ${r.item.season}' : ''}', maxLines: 1, overflow: TextOverflow.ellipsis, style: ts(c: tk.faint, size: 11.5)),
+                if (f != null && local == null) Text([f.format ?? mediaOf(f.media).name, if (f.year != null) '${f.year}', if (r.confidence < 0.75) 'check this'].join(' · '), style: ts(c: r.confidence < 0.75 ? tk.warn : tk.faint, size: 11.5)),
+              ]),
+            ),
+          ]),
+          const SizedBox(height: 6),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            if (r.others.length > 1) Builder(builder: (b) => Btn('Other matches', dense: true, onTap: () => _otherMatches(b, r))),
+            Btn('Search again', dense: true, onTap: () => _searchAgain(r)),
+            Btn.ghost(r.skip ? 'Add it' : 'Skip', dense: true, onTap: () => setState(() => r.skip = !r.skip)),
+          ]),
+          if (logged) ...[const SizedBox(height: 6), _logControls(r)],
         ]),
       ),
     );
@@ -623,10 +771,31 @@ class _ReviewState extends State<_Review> {
     Jobs.I.add(Job('Adding ${todo.length} titles', (j) async {
       final ids = <String>[];
       var failed = 0;
+      var updated = 0;
       for (var i = 0; i < todo.length; i++) {
         if (!await j.checkpoint()) break;
+        final it = todo[i].item;
+        // From a log: its own tab, dates and rating.
+        Map<String, Object?> logFields() => {
+              if (it.start != null) 'start': it.start,
+              if (it.end != null && it.status == S.completed) 'end': it.end,
+              if (it.rating != null) 'rating': it.rating,
+            };
+        String addOne(Map<String, Object?> fields) => it.logged
+            ? st.addTitle({...fields, ...logFields()}, status: it.status!, source: 'import')
+            : st.addTitle(fields, status: status0, category: cat, source: 'import');
+        void updateOne(Title t) {
+          if (!it.logged) return;
+          st.batch(() {
+            if (t.status != it.status) st.setStatus(st.title(t.id)!, it.status!);
+            st.update(st.title(t.id)!, {...logFields(), if (it.status != S.completed) 'end': null}, kind: 'dates');
+          });
+          updated++;
+        }
+
         final local = todo[i].local;
         if (local != null) {
+          updateOne(local);
           ids.add(local.id);
           continue;
         }
@@ -634,20 +803,21 @@ class _ReviewState extends State<_Review> {
         j.progress(i, total: todo.length, detail: f.name);
         try {
           if (f.source == 'tmdb' && f.media == 'tv' && f.sourceId.split(':').length == 2) {
-            f = await Lookup.I.tmdb.season(f.sourceId.split(':')[1], 1);
+            f = await Lookup.I.tmdb.season(f.sourceId.split(':')[1], it.season ?? 1);
           } else if (!f.detailed) {
             f = await Lookup.I.details(f);
           }
           final have = st.findBySource(f.source, f.sourceId);
           if (have != null) {
+            updateOne(have);
             ids.add(have.id);
             continue;
           }
-          ids.add(st.addTitle(f.toFields(), status: status0, category: cat, source: 'import'));
+          ids.add(addOne(f.toFields()));
         } catch (e) {
           failed++;
           // Added with what the search returned, so nothing is lost.
-          ids.add(st.addTitle(f.toFields(), status: status0, category: cat, source: 'import'));
+          ids.add(addOne(f.toFields()));
           j.setDetail('${f.name}: $e');
         }
       }
@@ -659,7 +829,12 @@ class _ReviewState extends State<_Review> {
         st.setListOrder(l, [...rest, ...{...ids}]);
       }
       j.progress(todo.length, total: todo.length);
-      final msg = l != null ? '${ids.length} titles put in "${l.name}" ($added new to the library)' : '$added titles added to ${S.tabName(status0)}';
+      final logged = todo.any((r) => r.item.logged);
+      final msg = l != null
+          ? '${ids.length} titles put in "${l.name}" ($added new to the library)'
+          : logged
+              ? '$added titles added with their dates and ratings${updated > 0 ? ', $updated updated' : ''}'
+              : '$added titles added to ${S.tabName(status0)}';
       toast('$msg${failed > 0 ? ' · $failed with fewer details (their lookups failed)' : ''}');
       return msg;
     }, canPause: true));
