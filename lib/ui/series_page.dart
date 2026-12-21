@@ -419,8 +419,8 @@ class _PartCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final label = t.seriesNo == null ? '' : partLabel(t.media, t.seriesNo!);
     final dates = [
-      if (t.start != null) 'Started ${t.start!.toString()}',
-      if (t.end != null) 'Finished ${t.end!.toString()}',
+      if (t.start != null) 'Started ${fullDayLabel(t.start!)}',
+      if (t.end != null) 'Finished ${fullDayLabel(t.end!)}',
     ];
     return Builder(
       builder: (c) => GestureDetector(
