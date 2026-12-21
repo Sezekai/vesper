@@ -1,3 +1,8 @@
+Vesper 1.7.5
+
+- **Serializd imports**: a heart on a whole show makes the show a favourite (there's a heart on its page now), and the day you rated a whole show is one of the dates you can choose.
+- **Serializd exporter 1.5.0**: leaves out other people's reviews, which could come in as yours. It also exports hearts and rating dates for whole shows, and reads on through your Reviews page by itself, or tells you if it couldn't get all of it.
+
 Vesper 1.7.4
 
 - **Serializd imports bring in every season.** Seasons are matched by their exact TMDB id, so each one comes in as itself with its own rating. Before, every season of a show would have matched season 1. This needs your TMDB key (Settings → Lookup).

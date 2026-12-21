@@ -81,6 +81,7 @@ class SiteEntry extends ImportItem {
 
   /// Your rating for the whole show, apart from its seasons'.
   int? showRating;
+  bool showFavourite = false;
 
   /// Its season couldn't be worked out: don't guess, let the person search.
   String? unresolved;
@@ -339,11 +340,13 @@ void _genericFile(String site, String file, List<List<String>> rows, Map<String,
   final lk = c.of(['liked', 'favourite', 'favorite']);
   final ew = c.of(['earlier watches']);
   final ws = c.of(['whole show rating']);
+  final wl = c.of(['whole show liked']);
   // Other dates the file has: offered in the review, never filled in by themselves.
   final more = [
     for (final (col, label, rank) in const [
       ('review date', 'the date on your review', 20),
       ('date rated', 'the day you rated it', 21),
+      ('whole show rated on', 'the day you rated the whole show', 22),
       ('date updated', 'the day you last changed it', 22),
       ('added to watched', 'the day it was added to Watched', 23),
       ('added to currently watching', 'the day it was added to Currently watching', 24),
@@ -412,6 +415,7 @@ void _genericFile(String site, String file, List<List<String>> rows, Map<String,
     if (s != null || f != null) e.dates.add(DateChoice('your ${importSites[site] ?? site} log', start: s, end: f, rank: 1));
     if (rv >= 0 && _at(r, rv).isNotEmpty) e.note ??= _at(r, rv);
     e.showRating ??= anyRating(_at(r, ws), outOf: 10);
+    if (wl >= 0 && _at(r, wl).toLowerCase() == 'yes') e.showFavourite = true;
     final prog = int.tryParse(RegExp(r'\d+').firstMatch(_at(r, pr))?.group(0) ?? '');
     if (prog != null) e.progress = prog;
     if (pi >= 0 && _at(r, pi).isNotEmpty) e.platform = _at(r, pi);

@@ -122,6 +122,8 @@ class _SeriesPanelState extends State<SeriesPanel> {
           const SizedBox(width: 6),
           Text('Series', style: ts(c: tk.sec, w: FontWeight.w600)),
           const Spacer(),
+          IconBtn(x.favourite ? Icons.favorite : Icons.favorite_border,
+              tooltip: x.favourite ? 'Favourite' : 'Make a favourite', color: x.favourite ? const Color(0xFFFF6B8B) : null, onTap: () => st.update(x, {'favourite': !x.favourite})),
           IconBtn(Icons.edit_outlined, tooltip: 'Edit the series', onTap: () => showEditDialog(context, x)),
           Builder(builder: (b) => IconBtn(Icons.more_horiz, tooltip: 'More', onTap: () => _more(b, parts))),
           if (!isPhone) IconBtn(Icons.close, tooltip: 'Close (Esc)', onTap: Nav.I.closeTitle),

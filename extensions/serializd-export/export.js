@@ -341,7 +341,22 @@
       const shown = t.replace(/([?&][^=&]*rating[^=&]*=)false/i, '$1true');
       for (const x of [shown, t]) if (!out.includes(x)) out.push(x);
     }
-    return out.slice(0, 8);
+    return out.slice(0, 60);
+  }
+
+  // The Reviews page loads more as you scroll, each time asking from where the last answer
+  // ended ("nextCursor"). The site's own address for that next part, or null if it hasn't been seen.
+  function nextPart(page, user) {
+    if (!page || !page.nextCursor) return null;
+    for (const t of reviewPaths(user)) {
+      const x = new URL(t);
+      const names = [...x.searchParams.keys()].filter((k) => /cursor/i.test(k));
+      const main = names.find((k) => !/second/i.test(k));
+      if (!main) continue;
+      for (const k of names) x.searchParams.set(k, k === main ? page.nextCursor : page.secondaryNextCursor ?? '');
+      return x.href.replace(/%7Bn%7D/g, '{n}').replace(/%7Bu%7D/g, '{u}');
+    }
+    return null;
   }
 
   // After the script opened the Reviews page: wait for it to load its list, then export.
@@ -400,9 +415,16 @@
       // Several addresses can be known (the page's filters); together they give everything.
       let gotReviews = false;
       const seenPaths = reviewPaths(user);
-      for (const t of seenPaths.length ? seenPaths : ['user/{u}/reviews?page={n}']) {
+      const todo = seenPaths.length ? [...seenPaths] : ['user/{u}/reviews?page={n}'];
+      const followed = new Set();
+      let cut = false;
+      for (let i = 0; i < todo.length && i < 1000; i++) {
+        const t = todo[i];
         const r = await readList([t], 'Ratings and reviews', (got) => {
           for (const x of got) {
+            // Some of the page's addresses give other people's reviews too: only yours count.
+            const by = first(x.author, x.username, x.user?.username);
+            if (typeof by === 'string' && by.toLowerCase() !== user.toLowerCase()) continue;
             const id = first(x.id, x.reviewId, x.review_id);
             if (first(x.showId, x.show_id, x.show?.id) != null) job.reviews.set(String(id ?? JSON.stringify(x)), x);
           }
@@ -410,8 +432,16 @@
         if (r != null) {
           gotReviews = true;
           job.raw.reviews.push(...r);
+          for (const page of r) {
+            if (!page.nextCursor || followed.has(page.nextCursor)) continue;
+            followed.add(page.nextCursor);
+            const more = nextPart(page, user);
+            if (more) todo.push(more);
+            else cut = true;
+          }
         }
       }
+      if (cut) job.missing.push('older ratings and reviews');
       if (!gotReviews) job.missing.push('Ratings and reviews');
 
       // The lists: watched, watching, watchlist, paused, dropped.
@@ -463,7 +493,7 @@
 
   // ------------------------------------------------------------------ files
   const LIST_DATES = { Watched: 'Added to Watched', Watching: 'Added to Currently watching', Watchlist: 'Added to Watchlist', Paused: 'Added to Paused', Dropped: 'Added to Dropped' };
-  const COLS = ['Title', 'Year', 'Season', 'Status', 'Rating out of 10', 'Liked', 'Started', 'Finished', 'Earlier watches', 'Episodes watched', 'Review', 'Whole show rating', 'Review date', 'Date rated', 'Date updated', ...Object.values(LIST_DATES), 'TMDB ID', 'TMDB season ID', 'Serializd ID'];
+  const COLS = ['Title', 'Year', 'Season', 'Status', 'Rating out of 10', 'Liked', 'Started', 'Finished', 'Earlier watches', 'Episodes watched', 'Review', 'Whole show rating', 'Whole show liked', 'Whole show rated on', 'Review date', 'Date rated', 'Date updated', ...Object.values(LIST_DATES), 'TMDB ID', 'TMDB season ID', 'Serializd ID'];
 
   // One row per season: what each list says about it, with its ratings, reviews and dates.
   function buildRows() {
@@ -520,7 +550,7 @@
     const latest = (l, f) => [...l].sort((a, b) => (a.watched || a.rated).localeCompare(b.watched || b.rated)).reverse().map(f).find((x) => x !== '' && x != null) ?? '';
     const rows = [];
     const row = (show, x) => {
-      const r = { 'Whole show rating': latest(wholeShow[show] || [], (l) => l.rating), Title: names[show] || `Serializd show ${show}`, Year: years[show] || '', 'TMDB ID': show, 'Serializd ID': show, ...x };
+      const r = { 'Whole show rating': latest(wholeShow[show] || [], (l) => l.rating), 'Whole show liked': (wholeShow[show] || []).some((l) => l.liked) ? 'yes' : '', 'Whole show rated on': latest(wholeShow[show] || [], (l) => l.rated), Title: names[show] || `Serializd show ${show}`, Year: years[show] || '', 'TMDB ID': show, 'Serializd ID': show, ...x };
       for (const [status, col] of Object.entries(LIST_DATES)) r[col] = job.lists[show]?.added[status] || '';
       rows.push(r);
     };
@@ -544,7 +574,7 @@
           Season: numbers[sid] ?? '',
           Status: status,
           'Rating out of 10': latest(season, (l) => l.rating),
-          Liked: x.logs.some((l) => l.liked && l.episode == null) || (mine.length === 1 && whole.some((l) => l.liked)) ? 'yes' : '',
+          Liked: x.logs.some((l) => l.liked && l.episode == null) ? 'yes' : '',
           Started: begin,
           Finished: end,
           'Earlier watches': logs.slice(0, -1).join('; '),
@@ -560,7 +590,7 @@
       // on the first season that isn't watched ("next").
       const now = ['Watching', 'Paused', 'Dropped'].find((x) => job.lists[show]?.statuses.includes(x));
       if (now && !watchingRow) row(show, { Season: 'next', Status: now });
-      else if (!mine.length) row(show, { Season: 1, Status: 'Watched', Review: latest(whole, (l) => l.review), Liked: whole.some((l) => l.liked) ? 'yes' : '', 'Date rated': latest(whole, (l) => l.rated) });
+      else if (!mine.length) row(show, { Season: 1, Status: 'Watched', Review: latest(whole, (l) => l.review) });
     }
     rows.sort((a, b) => a.Title.localeCompare(b.Title) || String(a['TMDB ID']).localeCompare(String(b['TMDB ID'])) || String(a.Season).localeCompare(String(b.Season), undefined, { numeric: true }) || Number(a['TMDB season ID'] || 0) - Number(b['TMDB season ID'] || 0));
     return rows;
@@ -596,7 +626,7 @@
     const rated = rows.filter((r) => r['Rating out of 10'] !== '' && r['Rating out of 10'] != null).length;
     els.saved.textContent = `Saved ${base}.csv (${n('Watched')} watched seasons, ${n('Watchlist')} on your watchlist, ${n('Watching')} watching, ${n('Paused')} paused, ${n('Dropped')} dropped; ${rated} seasons rated, ${shows} whole shows rated) and ${base}-raw.json to your downloads. In Vesper: Import → Bring everything over → Serializd → Choose files…, and pick the .csv.`;
     if (job.missing.length) {
-      els.saved.textContent += ` Not included, because Serializd's address for them wasn't found: ${job.missing.join(', ')}. Open each of those on your profile, then export again.`;
+      els.saved.textContent += ` Not included: ${job.missing.join(', ')}. Open each of those pages on your profile, scroll to the bottom, then export again.`;
       els.report.style.display = '';
     }
     els.again.style.display = '';

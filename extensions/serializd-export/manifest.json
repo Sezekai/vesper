@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Serializd export for Vesper",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Saves everything from your Serializd account (diary, ratings, reviews, watched, watching, watchlist, paused and dropped) as a file Vesper can import.",
   "icons": {
     "16": "icons/icon-16.png",

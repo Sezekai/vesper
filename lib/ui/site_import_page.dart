@@ -150,6 +150,7 @@ class ImpRow {
 
   /// The whole show's rating, on the first row of each show only.
   int? showRating;
+  bool showFavourite = false;
   String? get showId {
     final id = have?.source == 'tmdb' ? have!.sourceId : (m.match?.source == 'tmdb' ? m.match!.sourceId : null);
     return RegExp(r'^tv:([^:]+)').firstMatch(id ?? '')?.group(1);
@@ -224,9 +225,10 @@ List<ImpRow> _group(List<MatchRow> ms) {
   for (final r in out) {
     settleRow(r);
     // Once a show is enough for the show's own rating.
-    if (r.showRating != null && r.showId != null && !rated.add(r.showId!)) {
+    if ((r.showRating != null || r.showFavourite) && r.showId != null && !rated.add(r.showId!)) {
       for (final e in r.entries) {
         e.showRating = null;
+        e.showFavourite = false;
       }
       settleRow(r);
     }
@@ -260,6 +262,7 @@ void settleRow(ImpRow r) {
   r.season = es.map((e) => e.season).whereType<int>().firstOrNull;
   r.favourite = es.any((e) => e.favourite);
   r.showRating = es.map((e) => e.showRating).whereType<int>().firstOrNull;
+  r.showFavourite = es.any((e) => e.showFavourite);
   r.have = r.m.local ?? (r.m.match == null ? null : st.findBySource(r.m.match!.source, r.m.match!.sourceId));
   diffRow(r);
   if (r.section == 'missing') r.include = false;
@@ -279,6 +282,7 @@ void diffRow(ImpRow r) {
   if (r.progress != null && r.progress! > t.progress) r.changes['progress'] = ('${t.progress}', '${r.progress}');
   final show = st.seriesOf(t);
   if (r.showRating != null && r.showRating != show?.rating) r.changes['showRating'] = (show?.rating == null ? 'none' : '${show!.rating}/10', '${r.showRating}/10');
+  if (r.showFavourite && !(show?.favourite ?? false)) r.changes['showFavourite'] = ('', 'yes');
   if (r.favourite && !t.favourite) r.changes['favourite'] = ('', 'yes');
   final existingNotes = st.notesOf(t.id).map((n) => n.text).toSet();
   if (r.notes.any((n) => !existingNotes.contains(n))) r.changes['note'] = ('', r.notes.firstWhere((n) => !existingNotes.contains(n)));
@@ -290,7 +294,7 @@ void diffRow(ImpRow r) {
 // ---------------------------------------------------------------- the review
 
 /// Puts a TMDB show's seasons on one series page, and rates the show itself.
-Future<void> groupShow(String showId, int? rating) async {
+Future<void> groupShow(String showId, int? rating, {bool favourite = false}) async {
   final parts = st.seasonsOfShow('tmdb', 'tv:$showId');
   if (parts.isEmpty) return;
   var sid = parts.map((t) => t.seriesId).whereType<String>().firstOrNull;
@@ -309,7 +313,11 @@ Future<void> groupShow(String showId, int? rating) async {
       st.joinSeries(t, sid!, int.tryParse(t.sourceId!.split(':s').last) ?? st.nextPartNo(sid));
     }
     final x = st.series(sid);
-    if (x != null && rating != null && x.rating != rating) st.update(x, {'rating': rating}, kind: 'import', source: 'import');
+    final f = {
+      if (rating != null && x?.rating != rating) 'rating': rating,
+      if (favourite && !(x?.favourite ?? true)) 'favourite': true,
+    };
+    if (x != null && f.isNotEmpty) st.update(x, f, kind: 'import', source: 'import');
   });
 }
 
@@ -461,6 +469,7 @@ class _SiteReviewState extends State<SiteReview> {
                 'end' => 'Finished: ${c.value.$1} → ${c.value.$2}',
                 'rating' => 'Rating: ${c.value.$1} → ${c.value.$2}',
                 'showRating' => 'Whole show: ${c.value.$1} → ${c.value.$2}',
+                'showFavourite' => 'Mark the whole show as a favourite',
                 'runs' => 'Earlier ${mt.group == 'read' ? 'reads' : mt.group == 'play' ? 'playthroughs' : 'watches'}: ${c.value.$1} → ${c.value.$2}',
                 'progress' => 'Progress: ${c.value.$1} → ${c.value.$2} ${mt.units}',
                 'favourite' => 'Mark as a favourite',
@@ -505,6 +514,7 @@ class _SiteReviewState extends State<SiteReview> {
       if (r.runs.isNotEmpty) Text('+ ${r.runs.length} earlier ${mt.group == 'read' ? 'read' : 'watch'}${r.runs.length == 1 ? '' : 'es'}', style: ts(c: tk.sec, size: 12)),
       if (r.progress != null && r.progress! > 0) Text('${r.progress} ${mt.units}', style: ts(c: tk.sec, size: 12)),
       if (r.favourite) Text('♥ favourite', style: ts(c: tk.sec, size: 12)),
+      if (r.showFavourite) Text('♥ whole show', style: ts(c: tk.sec, size: 12)),
       if (r.notes.isNotEmpty) Tooltip(message: r.notes.first, child: Text('+ note', style: ts(c: tk.sec, size: 12))),
     ]);
   }
@@ -665,6 +675,7 @@ class _SiteReviewState extends State<SiteReview> {
       final memo = st.importMemo();
       // Shows with a season added, or a rating of their own: show → that rating.
       final shows = <String, int?>{};
+      final hearts = <String>{};
       for (var i = 0; i < rows.length; i++) {
         if (!await j.checkpoint()) break;
         final r = rows[i];
@@ -707,6 +718,10 @@ class _SiteReviewState extends State<SiteReview> {
                 }
               }
               if (on('showRating') && r.showId != null) shows[r.showId!] = r.showRating;
+              if (on('showFavourite') && r.showId != null) {
+                shows.putIfAbsent(r.showId!, () => null);
+                hearts.add(r.showId!);
+              }
               remember('updated', t.id);
             });
             updated++;
@@ -747,6 +762,7 @@ class _SiteReviewState extends State<SiteReview> {
               }
               remember('added', id);
             });
+            if (r.showId != null && r.showFavourite) hearts.add(r.showId!);
             if (r.showId != null) shows[r.showId!] = shows[r.showId!] ?? (r.showRating == 0 ? null : r.showRating);
             added++;
         }
@@ -755,7 +771,7 @@ class _SiteReviewState extends State<SiteReview> {
       var k = 0;
       for (final MapEntry(key: id, value: rating) in shows.entries) {
         j.progress(rows.length + k++, total: rows.length + shows.length, detail: 'Grouping seasons');
-        await groupShow(id, rating);
+        await groupShow(id, rating, favourite: hearts.contains(id));
       }
       j.progress(rows.length + shows.length, total: rows.length + shows.length);
       final msg = 'Imported from ${importSites[site] ?? site}: $added added, $updated updated, $left left out${failed > 0 ? ' · $failed with fewer details (their lookups failed)' : ''}';
