@@ -10,6 +10,15 @@ and press **Install** on the page Tampermonkey shows. It runs only on serializd.
 
 **Or the Firefox add-on, for one session.** Download `Vesper-serializd-export-firefox-<version>.xpi` from the latest Vesper release. In Firefox, go to `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on…** and pick it. It's removed when Firefox closes.
 
+## If it can't find your diary
+
+Serializd changes its addresses now and then. The script watches which addresses Serializd's own pages load, remembers them and uses the same ones. If an export says it can't find your diary:
+
+1. Open your Diary page on Serializd and scroll until more entries load.
+2. Press Export again.
+
+If it still fails, press **Copy report** and send that to Claude. The report lists the addresses the site loaded and what the script tried, with your username replaced by {user}.
+
 ## Export
 
 1. Open serializd.com and sign in.

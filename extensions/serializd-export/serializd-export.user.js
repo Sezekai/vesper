@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Serializd export for Vesper
 // @namespace    https://github.com/Sezekai/vesper
-// @version      1.1.0
+// @version      1.2.0
 // @description  Saves everything from your Serializd account (diary, ratings, reviews, watched, watching, watchlist, paused and dropped) as a file Vesper can import.
 // @match        https://www.serializd.com/*
 // @match        https://serializd.com/*
@@ -40,6 +40,75 @@ GM_addStyle(".vx-panel {\n  position: fixed; right: 20px; bottom: 20px; z-index:
   // eslint-disable-next-line no-undef
   const pageFetch = typeof content !== 'undefined' && content && content.fetch ? content.fetch.bind(content) : window.fetch.bind(window);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // ------------------------------------------------------------------ learning
+  // Serializd changes its addresses now and then. Rather than rely on guesses, the
+  // script watches which /api/ addresses the site's own pages load (Firefox keeps a
+  // list of them) and uses the same ones. They're remembered between pages.
+  const SEEN_KEY = 'vesper-export-seen';
+  function seenUrls() {
+    let saved = [];
+    try {
+      saved = JSON.parse(localStorage.getItem(SEEN_KEY) || '[]');
+    } catch (e) {}
+    const now = performance.getEntriesByType('resource').map((e) => e.name).filter((u) => /\/api\//.test(u) && !/\.(js|css|png|jpe?g|webp|svg|woff2?)(\?|$)/.test(u));
+    const all = [...new Set([...now, ...saved])].slice(-300);
+    try {
+      localStorage.setItem(SEEN_KEY, JSON.stringify(all));
+    } catch (e) {}
+    return all;
+  }
+  try {
+    performance.setResourceTimingBufferSize(3000);
+  } catch (e) {}
+  seenUrls();
+  setInterval(seenUrls, 3000);
+
+  // An address the site loaded, made into a pattern: {u} for the user, {n} for the page.
+  function template(url, user) {
+    let x;
+    try {
+      x = new URL(url, location.origin);
+    } catch (e) {
+      return null;
+    }
+    const names = [user, encodeURIComponent(user)].map((n) => n.toLowerCase());
+    const parts = x.pathname.split('/');
+    let hasUser = false;
+    for (let i = 0; i < parts.length; i++) {
+      if (names.includes(decodeURIComponent(parts[i]).toLowerCase()) || names.includes(parts[i].toLowerCase())) {
+        parts[i] = '{u}';
+        hasUser = true;
+      }
+    }
+    if (!hasUser) return null;
+    let paged = false;
+    for (const k of ['page', 'pageNumber', 'page_number', 'p']) {
+      if (x.searchParams.has(k)) {
+        x.searchParams.set(k, '{n}');
+        paged = true;
+      }
+    }
+    if (!paged && /^\d+$/.test(parts[parts.length - 1])) {
+      parts[parts.length - 1] = '{n}';
+      paged = true;
+    }
+    if (!paged) x.searchParams.set('page', '{n}');
+    return `${x.origin}${parts.join('/')}${x.search.replace(/%7Bn%7D/g, '{n}')}`;
+  }
+
+  // Patterns the site has used for a list, from what it loaded: the ones naming the
+  // list best first.
+  function learned(user, want, avoid = []) {
+    const out = [];
+    for (const u of seenUrls()) {
+      const low = u.toLowerCase().replace(user.toLowerCase(), '');
+      if (!want.some((w) => low.includes(w)) || avoid.some((a) => low.includes(a))) continue;
+      const t = template(u, user);
+      if (t && !out.includes(t)) out.push(t);
+    }
+    return out;
+  }
 
   // ------------------------------------------------------------------ panel
   let panel, els = {}, job = null;
@@ -82,6 +151,7 @@ GM_addStyle(".vx-panel {\n  position: fixed; right: 20px; bottom: 20px; z-index:
     els.counts = el('div', { class: 'vx-counts' });
     els.saved = el('div', { class: 'vx-saved' });
     els.again = el('button', { class: 'vx-btn', onclick: saveFiles, style: 'display:none' }, 'Save the files again');
+    els.report = el('button', { class: 'vx-btn', onclick: copyReport, style: 'display:none' }, 'Copy report');
     panel = el(
       'div',
       { class: 'vx-panel' },
@@ -94,9 +164,33 @@ GM_addStyle(".vx-panel {\n  position: fixed; right: 20px; bottom: 20px; z-index:
       els.step,
       els.counts,
       els.saved,
-      els.again,
+      el('div', { class: 'vx-row' }, els.again, els.report),
     );
     document.body.append(panel);
+  }
+
+  // What the site loaded and what the script tried, to work out new addresses.
+  async function copyReport() {
+    const user = els.user.value.trim();
+    const hide = (t) => t.split(user).join('{user}');
+    const text = [
+      'Serializd export report',
+      `page: ${hide(location.pathname)}`,
+      '',
+      'Serializd loaded:',
+      ...seenUrls().map(hide),
+      '',
+      'The script tried:',
+      ...((job && job.tried) || []).map(hide),
+    ].join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      els.report.textContent = 'Copied';
+    } catch (e) {
+      download('serializd-export-report.txt', text, 'text/plain');
+      els.report.textContent = 'Saved as a file';
+    }
+    setTimeout(() => (els.report.textContent = 'Copy report'), 2500);
   }
 
   function fmt(s) {
@@ -118,12 +212,13 @@ GM_addStyle(".vx-panel {\n  position: fixed; right: 20px; bottom: 20px; z-index:
 
   // ------------------------------------------------------------------ API
   async function api(path) {
+    const url = /^https?:/.test(path) ? path : `${location.origin}/api/${path}`;
     for (let attempt = 0; attempt < 5; attempt++) {
       if (job.stopped) throw new Error('stopped');
       job.requests++;
       let res;
       try {
-        res = await pageFetch(`${location.origin}/api/${path}`, { headers: HEADERS, credentials: 'include' });
+        res = await pageFetch(url, { headers: HEADERS, credentials: 'include' });
       } catch (e) {
         await sleep(1500 * (attempt + 1));
         continue;
@@ -133,12 +228,17 @@ GM_addStyle(".vx-panel {\n  position: fixed; right: 20px; bottom: 20px; z-index:
         await sleep(3000 * (attempt + 1));
         continue;
       }
-      if (res.status === 404) return null;
-      if (!res.ok) throw new Error(`${res.status} for /api/${path}`);
+      if (!res.ok || !(res.headers.get('content-type') || '').includes('json')) {
+        job.tried.push(`${res.status} ${url}`);
+        // Not there (or not allowed): the caller tries its next pattern.
+        if ([400, 401, 403, 404, 405, 410].includes(res.status) || res.ok) return null;
+        throw new Error(`${res.status} for ${url}`);
+      }
       await sleep(120); // be gentle with the site
       return res.json();
     }
-    throw new Error(`no answer for /api/${path}`);
+    job.tried.push(`no answer ${url}`);
+    throw new Error(`no answer for ${url}`);
   }
 
   // The list in a page of results, wherever it is.
@@ -196,9 +296,10 @@ GM_addStyle(".vx-panel {\n  position: fixed; right: 20px; bottom: 20px; z-index:
     els.start.style.display = 'none';
     els.stop.style.display = '';
     els.again.style.display = 'none';
+    els.report.style.display = 'none';
     els.saved.textContent = '';
     job = {
-      user, t0: Date.now(), stopped: false, requests: 0, failed: 0, done: 0,
+      user, t0: Date.now(), stopped: false, requests: 0, failed: 0, done: 0, tried: [],
       known: {}, // label → pages
       showsToLook: 0,
       diary: [], lists: {}, shows: {}, raw: { user, exported: new Date().toISOString(), diary: [], lists: {}, shows: {} },
@@ -211,15 +312,24 @@ GM_addStyle(".vx-panel {\n  position: fixed; right: 20px; bottom: 20px; z-index:
     const u = encodeURIComponent(user);
     try {
       // The diary: every log and review, with dates and ratings.
-      const d = await allPages((n) => `user/${u}/diary?page=${n}`, 'Diary', (got) => job.diary.push(...got));
-      if (d == null) throw new Error(`Serializd has no user "${user}" (or their diary is private and you aren't signed in as them).`);
+      let d = null;
+      const diaryPaths = [
+        ...learned(user, ['diary']),
+        ...['user/{u}/diary?page={n}', 'user/{u}/diary/{n}', 'user/{u}/diarypage/{n}', 'user/{u}/diary_page/{n}', 'user/{u}/diarypage_v2/{n}', 'user/{u}/reviews?page={n}', 'user/{u}/reviewspage/{n}'],
+      ];
+      for (const t of diaryPaths) {
+        d = await allPages((n) => t.replace('{u}', u).replace('{n}', n), 'Diary', (got) => job.diary.push(...got));
+        if (d != null) break;
+      }
+      if (d == null) throw new Error('NODIARY');
       job.raw.diary = d;
 
       // The lists: watched, watching, watchlist, paused, dropped.
       for (const [label, status, paths] of LISTS) {
         let raw = null;
-        for (const p of paths) {
-          raw = await allPages((n) => `user/${u}/${p.replace('{n}', n)}`, label, (got) => {
+        const words = { Watched: [['watched'], ['currently']], 'Currently watching': [['currently', 'watching_page', 'watchingpage'], []], Watchlist: [['watchlist'], []], Paused: [['pause'], []], Dropped: [['drop'], []] }[label];
+        for (const p of [...learned(user, words[0], words[1]), ...paths.map((x) => `user/{u}/${x}`)]) {
+          raw = await allPages((n) => p.replace('{u}', u).replace('{n}', n), label, (got) => {
             for (const it of got) {
               const id = first(it.showId, it.show_id, it.show?.id, it.id);
               if (id == null) continue;
@@ -262,8 +372,12 @@ GM_addStyle(".vx-panel {\n  position: fixed; right: 20px; bottom: 20px; z-index:
     } catch (e) {
       if (e.message === 'stopped') {
         els.step.textContent = 'Stopped. Nothing was saved.';
+      } else if (e.message === 'NODIARY') {
+        els.step.textContent = `Couldn't find where Serializd keeps your diary. Open your Diary page on Serializd (Profile → Diary), scroll down until more entries load, then press Export again: the script learns the address from what the page loads. If it still can't, press "Copy report" and send it to Claude.`;
+        els.report.style.display = '';
       } else {
         els.step.textContent = `Couldn't finish: ${e.message}`;
+        els.report.style.display = '';
         if (job.diary.length || Object.keys(job.lists).length) {
           els.step.textContent += ' Saving what was read so far.';
           saveFiles();
