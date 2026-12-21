@@ -1,3 +1,14 @@
+Vesper 1.7.2
+
+- **Backloggd imports read the export extension's files.** Pick the .json, the .csv, or both. With both, the .json is used first because it says more, and the .csv fills any gaps.
+  - The tab comes from Playing, Played, Backlog and Wishlist. Shelved games go to On hold, abandoned ones to Dropped, and completed, mastered or just played games to Completed.
+  - Your rating for each game is read too.
+  - Every playthrough is read with its start and finish dates. The latest becomes the title's dates and earlier ones become earlier playthroughs.
+  - The platform you played on, hours played, mastered, replays, playthrough names and reviews go into a note.
+  - Liked games are marked as favourites.
+- Games are matched by their IGDB id when your IGDB keys are set (Backloggd uses IGDB's ids), and by name otherwise.
+- Liked or favourite titles from any import can now mark a title you already have as a favourite. This shows as its own tick in the review, like the other changes.
+
 Vesper 1.7.1
 
 - **Serializd export (a Firefox extension).** Serializd has no export, so the release now comes with `Vesper-serializd-export-firefox-1.0.0.xpi`.

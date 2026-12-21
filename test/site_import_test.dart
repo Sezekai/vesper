@@ -87,4 +87,48 @@ void main() {
     expect(b.entries.firstWhere((e) => e.name == 'Severance').rating, 7, reason: 'out of 10 stays out of 10, even when every rating is 5 or under');
     expect(b.entries.firstWhere((e) => e.name == 'Stranger Things').status, S.planned);
   });
+
+  test('Backloggd: the export extension\'s .json and .csv, merged', () async {
+    final j = file('backloggd-me.json', jsonEncode([
+      {
+        'id': '55080',
+        'name': 'Donut County',
+        'game_log': {'status': 'completed', 'rating': 8, 'is_play': true, 'is_playing': false, 'is_backlog': false, 'is_wishlist': false, 'game_liked': true},
+        'playthroughs': {
+          '1': {'rating': 8, 'review': '', 'platform': 6, 'played_platform': null, 'hours_played': 2, 'mins_played': 0, 'is_master': false, 'is_replay': false, 'title': 'First', 'play_dates': [], 'start_date': '2023-01-28', 'finish_date': '2023-01-29'},
+          '2': {'rating': 0, 'review': 'Fun', 'platform': 6, 'played_platform': null, 'hours_played': 2, 'mins_played': 30, 'is_master': true, 'is_replay': true, 'title': '100%', 'play_dates': [], 'start_date': '2023-01-30', 'finish_date': '2023-01-31'},
+        },
+      },
+      {
+        'id': '152257',
+        'name': 'Wartales',
+        'game_log': {'status': 'abandoned', 'rating': 4, 'is_play': true, 'is_playing': false, 'is_backlog': false, 'is_wishlist': false},
+        'playthroughs': {},
+      },
+      {
+        'id': '151665',
+        'name': 'Palworld',
+        'game_log': {'status': 'completed', 'rating': 8, 'is_play': false, 'is_playing': true, 'is_backlog': false, 'is_wishlist': false},
+        'playthroughs': {
+          '3': {'rating': 8, 'platform': 6, 'title': 'Log', 'play_dates': [{'start_date': '2024-01-31', 'finish_date': null}], 'start_date': null, 'finish_date': null},
+        },
+      },
+    ]));
+    final c = file('backloggd-me.csv',
+        'ID,Game Name,Played,Currently Playing,In Backlog,In Wishlist,Liked,Rating,Mastered,Start Date,Finish Date,Total Hours,Total Minutes,Review,Backloggd URL\n'
+        '14593,Hollow Knight,false,false,true,false,false,,,,,0,0,,https://backloggd.com/games/hollow-knight/\n'
+        '1942,The Witcher 3: Wild Hunt,true,false,false,false,false,9,false,2020-01-02,2020-03-04,0,0,,https://backloggd.com/games/the-witcher-3-wild-hunt/\n'
+        '152257,Wartales,true,false,false,false,false,,,,,0,0,,https://backloggd.com/games/wartales/\n');
+    final b = await readSiteFiles('backloggd', [c, j]);
+    expect(b.entries.length, 5);
+    final dc = b.entries.firstWhere((e) => e.name == 'Donut County');
+    expect((dc.status, dc.rating, dc.start, dc.end, dc.runs.length, dc.ref, dc.platform, dc.favourite), (S.completed, 8, '2023-01-30', '2023-01-31', 1, 'igdb:55080', 'PC', true));
+    expect(dc.note, contains('review: Fun'));
+    expect(b.entries.firstWhere((e) => e.name == 'Wartales').status, S.dropped, reason: 'the .json wins over the .csv');
+    final pw = b.entries.firstWhere((e) => e.name == 'Palworld');
+    expect((pw.status, pw.start, pw.end), (S.progress, '2024-01-31', null));
+    expect(b.entries.firstWhere((e) => e.name == 'Hollow Knight').status, S.planned);
+    final w3 = b.entries.firstWhere((e) => e.name == 'The Witcher 3: Wild Hunt');
+    expect((w3.status, w3.rating, w3.start, w3.end, w3.ref), (S.completed, 9, '2020-01-02', '2020-03-04', 'igdb:1942'));
+  });
 }

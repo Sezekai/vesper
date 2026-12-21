@@ -20,7 +20,7 @@ const siteHelp = {
   'imdb': '**IMDb**: Your ratings → ⋯ → Export; Your watchlist → ⋯ → Export; Your lists → Check-ins → ⋯ → Export. Choose all the .csv files together.',
   'letterboxd': '**Letterboxd**: Settings → Data → Export your data. Choose the .zip as it is.',
   'serializd': '**Serializd**: your data export (.csv or .json). Shows, seasons, ratings and dates are read from its columns.',
-  'backloggd': '**Backloggd**: your exported games (.csv or .json). Status, rating, platform and dates are read from its columns.',
+  'backloggd': '**Backloggd**: the .json and/or .csv from the Backloggd export extension (pick both if you have both). Status, rating, every playthrough with its dates, platform, hours, reviews and liked games.',
   'anilist': '**AniList**: your username (the profile must be public). Everything: status, score, progress, dates, rewatches, notes.',
 };
 
@@ -139,6 +139,7 @@ class ImpRow {
   int? progress;
   final List<Run> runs = [];
   final List<String> notes = [];
+  bool favourite = false;
   final List<DateChoice> dateChoices = [];
   final List<int> ratingChoices = [];
   int? season;
@@ -223,6 +224,7 @@ void settleRow(ImpRow r) {
     ..clear()
     ..addAll({for (final e in es) ?e.note});
   r.season = es.map((e) => e.season).whereType<int>().firstOrNull;
+  r.favourite = es.any((e) => e.favourite);
   r.have = r.m.local ?? (r.m.match == null ? null : st.findBySource(r.m.match!.source, r.m.match!.sourceId));
   diffRow(r);
   if (r.section == 'missing') r.include = false;
@@ -240,6 +242,7 @@ void diffRow(ImpRow r) {
   if (r.rating != null && r.rating != t.rating) r.changes['rating'] = (t.rating == null ? 'none' : '${t.rating}/10', '${r.rating}/10');
   if (r.runs.length > t.runs.length) r.changes['runs'] = ('${t.runs.length}', '${r.runs.length}');
   if (r.progress != null && r.progress! > t.progress) r.changes['progress'] = ('${t.progress}', '${r.progress}');
+  if (r.favourite && !t.favourite) r.changes['favourite'] = ('', 'yes');
   final existingNotes = st.notesOf(t.id).map((n) => n.text).toSet();
   if (r.notes.any((n) => !existingNotes.contains(n))) r.changes['note'] = ('', r.notes.firstWhere((n) => !existingNotes.contains(n)));
   for (final k in r.changes.keys) {
@@ -392,8 +395,9 @@ class _SiteReviewState extends State<SiteReview> {
                 'start' => 'Started: ${c.value.$1} → ${c.value.$2}',
                 'end' => 'Finished: ${c.value.$1} → ${c.value.$2}',
                 'rating' => 'Rating: ${c.value.$1} → ${c.value.$2}',
-                'runs' => 'Earlier ${mt.group == 'read' ? 'reads' : 'watches'}: ${c.value.$1} → ${c.value.$2}',
+                'runs' => 'Earlier ${mt.group == 'read' ? 'reads' : mt.group == 'play' ? 'playthroughs' : 'watches'}: ${c.value.$1} → ${c.value.$2}',
                 'progress' => 'Progress: ${c.value.$1} → ${c.value.$2} ${mt.units}',
+                'favourite' => 'Mark as a favourite',
                 _ => 'Add note: "${c.value.$2.length > 40 ? '${c.value.$2.substring(0, 40)}…' : c.value.$2}"',
               },
               style: ts(size: 12),
@@ -438,6 +442,7 @@ class _SiteReviewState extends State<SiteReview> {
       if (r.dateChoices.length > 1) _dateChoice(r),
       if (r.runs.isNotEmpty) Text('+ ${r.runs.length} earlier ${mt.group == 'read' ? 'read' : 'watch'}${r.runs.length == 1 ? '' : 'es'}', style: ts(c: tk.sec, size: 12)),
       if (r.progress != null && r.progress! > 0) Text('${r.progress} ${mt.units}', style: ts(c: tk.sec, size: 12)),
+      if (r.favourite) Text('♥ favourite', style: ts(c: tk.sec, size: 12)),
       if (r.notes.isNotEmpty) Tooltip(message: r.notes.first, child: Text('+ note', style: ts(c: tk.sec, size: 12))),
     ]);
   }
@@ -539,6 +544,7 @@ class _SiteReviewState extends State<SiteReview> {
                 if (on('end')) 'end': r.end,
                 if (on('rating')) 'rating': r.rating,
                 if (on('progress')) 'progress': r.progress,
+                if (on('favourite')) 'favourite': true,
                 if (on('runs')) 'runs': [...now.runs, ...r.runs.skip(now.runs.length)].map((x) => x.toJson()).toList(),
               }, kind: 'import', source: 'import');
               if (on('note')) {
@@ -578,6 +584,7 @@ class _SiteReviewState extends State<SiteReview> {
                 if (r.rating != null) 'rating': r.rating,
                 if (r.progress != null && r.status != S.completed) 'progress': r.progress,
                 if (r.runs.isNotEmpty) 'runs': [for (final x in r.runs) x.toJson()],
+                if (r.favourite) 'favourite': true,
               }, status: r.status, source: 'import');
               for (final n in r.notes) {
                 st.addNote(id, n);

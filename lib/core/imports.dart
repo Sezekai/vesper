@@ -446,6 +446,9 @@ Future<Found?> resolveRef(ImportItem it) async {
     case 'imdb':
       if (!lk.tmdb.ready) return null;
       return lk.tmdb.byImdb(id);
+    case 'igdb':
+      if (!lk.igdb.ready) return null;
+      return lk.igdb.details(Found(source: 'igdb', sourceId: id, name: it.name, media: 'game'));
     case 'steam':
       if (!lk.igdb.ready) return null;
       return lk.igdb.bySteam(id);

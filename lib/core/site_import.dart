@@ -68,6 +68,9 @@ class SiteEntry extends ImportItem {
   String? note;
   String? platform;
 
+  /// Marked as liked or a favourite on the site.
+  bool favourite = false;
+
   /// Where it was on the site ("Watchlist", "Ratings", "Diary"…).
   final Set<String> lists = {};
 }
@@ -148,10 +151,13 @@ Future<SiteBatch> readSiteFiles(String site, List<String> paths) async {
     }
   }
   final out = <String, SiteEntry>{};
+  // Backloggd's .json before its .csv: the .json says more, the .csv fills gaps.
+  if (site == 'backloggd') files.sort((a, b) => (a.$1.toLowerCase().endsWith('.json') ? 0 : 1).compareTo(b.$1.toLowerCase().endsWith('.json') ? 0 : 1));
   for (final (name, text) in files) {
     // The Serializd exporter's untouched copy of what the site sent: kept for checking, not imported.
     if (RegExp(r'-raw\.json$', caseSensitive: false).hasMatch(name)) continue;
     final rows = name.toLowerCase().endsWith('.json') ? _jsonRows(text) : parseCsv(text);
+    if (site == 'backloggd' && _backloggdFile(name, text, rows, out)) continue;
     if (rows.length < 2) continue;
     switch (site) {
       case 'imdb':
@@ -495,4 +501,142 @@ Future<SiteBatch> readAniListUser(String user) async {
   }
   if (out.isEmpty) throw NetError('AniList has no user called "${user.trim()}", or their lists are empty.');
   return SiteBatch('anilist', out.values.toList());
+}
+
+// ---------------------------------------------------------------- Backloggd
+
+/// IGDB's platform ids (Backloggd uses IGDB) → names.
+const _igdbPlatforms = {
+  3: 'Linux', 4: 'Nintendo 64', 5: 'Wii', 6: 'PC', 7: 'PlayStation', 8: 'PlayStation 2', 9: 'PlayStation 3',
+  11: 'Xbox', 12: 'Xbox 360', 14: 'Mac', 18: 'NES', 19: 'SNES', 20: 'Nintendo DS', 21: 'GameCube', 22: 'Game Boy Color',
+  24: 'Game Boy Advance', 33: 'Game Boy', 34: 'Android', 37: 'Nintendo 3DS', 38: 'PSP', 39: 'iOS', 41: 'Wii U',
+  46: 'PlayStation Vita', 48: 'PlayStation 4', 49: 'Xbox One', 82: 'Web browser', 130: 'Nintendo Switch',
+  167: 'PlayStation 5', 169: 'Xbox Series X|S', 508: 'Nintendo Switch 2',
+};
+
+/// Backloggd's own export, as the export extension saves it: the .json (every
+/// playthrough with its dates, platform and review) and/or the .csv (one line
+/// per game). Both use IGDB's game ids, so the two merge into one entry a game.
+bool _backloggdFile(String name, String text, List<List<String>> rows, Map<String, SiteEntry> out) {
+  SiteEntry entry(String id, String title) => out.putIfAbsent(
+        'backloggd:$id',
+        () => SiteEntry(site: 'backloggd', key: id, name: title, media: 'game', ref: 'igdb:$id'),
+      );
+  String? d(Object? v) => anyDate(v == null ? null : '$v');
+  int? rate(Object? v) {
+    final n = v is num ? v : num.tryParse('${v ?? ''}');
+    return n == null || n <= 0 ? null : n.round().clamp(1, 10);
+  }
+
+  String? status({required bool play, required bool playing, required bool backlog, required bool wishlist, String? played}) {
+    if (playing) return S.progress;
+    if (play) {
+      return switch (played) {
+        'shelved' => S.hold,
+        'abandoned' => S.dropped,
+        _ => S.completed, // completed, mastered, retired, or just "played"
+      };
+    }
+    if (backlog || wishlist) return S.planned;
+    return null;
+  }
+
+  void notes(SiteEntry e, List<String> bits) {
+    final b = bits.where((x) => x.trim().isNotEmpty).toList();
+    if (b.isEmpty) return;
+    final line = 'Backloggd: ${b.join(' · ')}';
+    e.note = e.note == null || e.note!.contains(line) ? line : '${e.note}\n$line';
+  }
+
+  String hours(num h, num m) {
+    final total = h * 60 + m;
+    if (total <= 0) return '';
+    return total < 60 ? '${total.round()} min played' : '${(total / 60).toStringAsFixed(total % 60 == 0 ? 0 : 1)} h played';
+  }
+
+  // The .json: a list of games, each with its game_log and playthroughs.
+  if (name.toLowerCase().endsWith('.json')) {
+    Object? j;
+    try {
+      j = jsonDecode(text);
+    } catch (_) {
+      return false;
+    }
+    if (j is! List || j.isEmpty || j.first is! Map || !(j.first as Map).containsKey('game_log')) return false;
+    for (final g in j.cast<Map>()) {
+      final id = '${g['id']}';
+      final log = (g['game_log'] as Map?) ?? const {};
+      final e = entry(id, '${g['name'] ?? ''}');
+      e.status = status(
+        play: log['is_play'] == true,
+        playing: log['is_playing'] == true,
+        backlog: log['is_backlog'] == true,
+        wishlist: log['is_wishlist'] == true,
+        played: log['status'] as String?,
+      );
+      if (log['is_wishlist'] == true) e.lists.add('Wishlist');
+      if (log['is_backlog'] == true) e.lists.add('Backlog');
+      if (log['game_liked'] == true) e.favourite = true;
+      final plays = ((g['playthroughs'] as Map?)?.values.cast<Map>().toList() ?? [])
+        ..sort((a, b) => (d(a['start_date'] ?? a['finish_date']) ?? '').compareTo(d(b['start_date'] ?? b['finish_date']) ?? ''));
+      e.rating = rate(log['rating']) ?? plays.reversed.map((p) => rate(p['rating'])).whereType<int>().firstOrNull;
+      final bits = <String>[];
+      for (var i = 0; i < plays.length; i++) {
+        final p = plays[i];
+        final dates = ((p['play_dates'] as List?) ?? const []).cast<Map>();
+        final s = d(p['start_date']) ?? dates.map((x) => d(x['start_date'] ?? x['range_start_date'])).whereType<String>().fold<String?>(null, (a, b) => a == null || b.compareTo(a) < 0 ? b : a);
+        final f = d(p['finish_date']) ?? dates.map((x) => d(x['finish_date'])).whereType<String>().fold<String?>(null, (a, b) => a == null || b.compareTo(a) > 0 ? b : a);
+        final last = i == plays.length - 1;
+        if (last) {
+          if (s != null || f != null) e.dates.add(DateChoice('your Backloggd playthrough', start: s, end: f, rank: 1));
+        } else if (s != null || f != null) {
+          e.runs.add(Run(start: Day.tryParse(s ?? f!), end: Day.tryParse(f ?? s!), rating: rate(p['rating'])));
+        }
+        final plat = _igdbPlatforms[(p['played_platform'] ?? p['platform']) as int? ?? -1];
+        final title = '${p['title'] ?? ''}'.trim();
+        bits.addAll([
+          if (plays.length > 1) 'playthrough ${i + 1}${title.isNotEmpty && title != 'Log' ? ' "$title"' : ''}${s != null ? ' from $s' : ''}${f != null ? ' to $f' : ''}',
+          if (plays.length == 1 && title.isNotEmpty && title != 'Log') '"$title"',
+          if (plat != null) 'on $plat',
+          hours((p['hours_played'] as num?) ?? 0, (p['mins_played'] as num?) ?? 0),
+          if (p['is_master'] == true) 'mastered',
+          if (p['is_replay'] == true) 'replay',
+          if ('${p['review'] ?? ''}'.trim().isNotEmpty) 'review: ${'${p['review']}'.trim()}',
+        ]);
+        if (plat != null) e.platform = plat;
+      }
+      if (plays.isEmpty) bits.add(hours((log['total_hours'] as num?) ?? 0, (log['total_minutes'] as num?) ?? 0));
+      notes(e, bits);
+    }
+    return true;
+  }
+
+  // The .csv: one line per game.
+  if (rows.isEmpty) return false;
+  final c = _Cols(rows.first);
+  final ni = c.of(['game name']), ii = c.of(['id']), bi = c.of(['in backlog']);
+  if (ni < 0 || ii < 0 || bi < 0) return false;
+  bool yes(List<String> r, String col) => _at(r, c.of([col])).toLowerCase() == 'true';
+  for (final r in rows.skip(1)) {
+    final id = _at(r, ii);
+    if (id.isEmpty) continue;
+    final e = entry(id, _at(r, ni));
+    final fresh = e.status == null && e.dates.isEmpty;
+    // The .json says more; the .csv only fills what it left empty.
+    e.status ??= status(play: yes(r, 'played'), playing: yes(r, 'currently playing'), backlog: yes(r, 'in backlog'), wishlist: yes(r, 'in wishlist'));
+    if (yes(r, 'in wishlist')) e.lists.add('Wishlist');
+    if (yes(r, 'liked')) e.favourite = true;
+    e.rating ??= rate(_at(r, c.of(['rating'])));
+    if (fresh) {
+      final s = d(_at(r, c.of(['start date']))), f = d(_at(r, c.of(['finish date'])));
+      if (s != null || f != null) e.dates.add(DateChoice('your Backloggd playthrough', start: s, end: f, rank: 1));
+      notes(e, [
+        hours(num.tryParse(_at(r, c.of(['total hours']))) ?? 0, num.tryParse(_at(r, c.of(['total minutes']))) ?? 0),
+        if (yes(r, 'mastered')) 'mastered',
+        if (yes(r, 'replay')) 'replay',
+        if (_at(r, c.of(['review'])).trim().isNotEmpty) 'review: ${_at(r, c.of(['review'])).trim()}',
+      ]);
+    }
+  }
+  return true;
 }
