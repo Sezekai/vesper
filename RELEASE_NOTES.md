@@ -1,3 +1,14 @@
+Vesper 1.7.4
+
+- **Serializd imports bring in every season.** Seasons are matched by their exact TMDB id, so each one comes in as itself with its own rating. Before, every season of a show would have matched season 1. This needs your TMDB key (Settings → Lookup).
+  - A show that Serializd only lists as watching, paused or dropped goes on the first season you haven't watched. If you've watched every season, nothing extra is added.
+  - Hearts become favourites, and earlier watches come in too.
+- **Whole-show ratings.** Your rating for a show is kept apart from its seasons' ratings and shown on the show's own page, where you can change it. Imported seasons are now grouped on that page.
+- **Choose the dates when importing.** Started and Finished each list every date the site had: your diary, the day you rated it, the date on your review, the day you last changed it, and the days it was added to Watched, Currently watching, Watchlist, Paused or Dropped.
+  - Only diary dates are filled in for you. The others are offered.
+  - "Fill empty dates from…" uses one kind of date for every title shown that has none, and can be taken back.
+- **Serializd exporter 1.4.0**: reads your Reviews page for all your ratings, writes one row per season, and exports every date.
+
 Vesper 1.7.3
 
 - **The Serializd exporter now works in Tampermonkey**, because Firefox won't keep an unsigned add-on. Install it from https://raw.githubusercontent.com/Sezekai/vesper/main/extensions/serializd-export/serializd-export.user.js (Tampermonkey offers to install it). On serializd.com, click **Export to Vesper** in the bottom-right corner, or use Tampermonkey's menu. It's also attached to this release as serializd-export.user.js.

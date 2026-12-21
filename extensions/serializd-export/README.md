@@ -23,7 +23,7 @@ If it still fails, press **Copy report** and send that to Claude. The report lis
 
 1. Open serializd.com and sign in.
 2. Click **Export to Vesper** in the bottom-right corner (or in Tampermonkey's menu; with the add-on, its toolbar button). A panel opens in the corner with your username filled in. Check it's right, then press **Export**.
-3. The panel shows a progress bar, a percentage, the time gone and the time left. It reads your diary (every log and review, with dates, ratings and rewatches), then your Watched, Currently watching, Watchlist, Paused and Dropped lists, then each show's name, year and seasons.
+3. The panel shows a progress bar, a percentage, the time gone and the time left. It reads your diary (every log and review, with dates, ratings and rewatches), your ratings and reviews, then your Watched, Currently watching, Watchlist, Paused and Dropped lists.
 4. When it's done, two files go to your downloads:
    - `serializd-<user>-<date>.csv`: this is the one to import. There's one row per season you logged, and one per show that's only on a list.
    - `serializd-<user>-<date>-raw.json`: everything Serializd sent, untouched. Vesper skips it. It's there in case anything needs checking.
@@ -32,12 +32,14 @@ In Vesper: **Import → Bring everything over → Serializd → Choose files…*
 
 ## What goes in each row
 
+One row per season. If the script hasn't seen your Reviews page load yet, it opens it first, because ratings that aren't in the diary are only there.
+
 | Column | From |
 | --- | --- |
-| Started / Finished | the first and last diary date for that season (Finished only when the season is watched) |
-| Status | your Serializd list. If a show is on none, a season review counts as Watched and episode logs as Watching. While watching, earlier seasons count as Watched. |
-| Rating out of 10 | your latest season review's rating |
-| Episodes watched | how many different episodes you logged |
-| Rewatches | season logs marked as a rewatch |
-| Review | your latest season review |
-| TMDB ID | Serializd's show id (Serializd uses TMDB) |
+| Season / TMDB season ID | the season. The number is left empty when Serializd doesn't give it: Vesper finds it from the id. `next` means the first season you haven't watched. |
+| Status | Watched and Watchlist are per season. Watching, Paused and Dropped are per show, so they get a `next` row. |
+| Rating out of 10 / Liked | your latest rating of that season, and its heart |
+| Whole show rating | your rating of the show itself, apart from its seasons |
+| Started / Finished / Earlier watches | diary dates only |
+| Review date, Date rated, Date updated | from your rating or review of that season (updated only if Serializd gives it) |
+| Added to Watched, Currently watching, Watchlist, Paused, Dropped | when the show was added to that list |

@@ -23,18 +23,25 @@ const importSites = {
 
 /// A date a title was finished (or started), and where it came from.
 class DateChoice {
-  const DateChoice(this.label, {this.start, this.end, this.rank = 5});
+  const DateChoice(this.label, {this.start, this.end, this.rank = 5, this.auto = true});
   final String label;
   final String? start;
   final String? end;
 
   /// Lower is better: a diary date beats a check-in, which beats the day it was rated.
   final int rank;
+
+  /// Filled in by itself; the others (the day it was added to a list…) are only offered.
+  final bool auto;
+  String get day => (end ?? start)!;
   @override
-  bool operator ==(Object other) => other is DateChoice && other.start == start && other.end == end;
+  bool operator ==(Object other) => other is DateChoice && other.start == start && other.end == end && (auto && other.auto || other.label == label);
   @override
   int get hashCode => Object.hash(start, end);
 }
+
+/// Dates best first, each once.
+List<DateChoice> mergeDates(Iterable<DateChoice> all) => (all.toList()..sort((a, b) => a.rank.compareTo(b.rank))).toSet().toList();
 
 /// Everything one site knows about one title: its tab, dates, rating, rewatches.
 class SiteEntry extends ImportItem {
@@ -65,6 +72,18 @@ class SiteEntry extends ImportItem {
   /// Earlier watches or reads (rewatches), oldest first.
   final List<Run> runs = [];
   int? progress;
+
+  /// TMDB's id for the season, when the file has that but not its number.
+  int? seasonId;
+
+  /// The first season not watched yet (a site that only says "watching this show").
+  bool nextSeason = false;
+
+  /// Your rating for the whole show, apart from its seasons'.
+  int? showRating;
+
+  /// Its season couldn't be worked out: don't guess, let the person search.
+  String? unresolved;
   String? note;
   String? platform;
 
@@ -316,6 +335,24 @@ void _genericFile(String site, String file, List<List<String>> rows, Map<String,
   final gi = c.of(['igdb id', 'igdb_id', 'igdb']);
   final pi = c.of(['platform', 'platforms']);
   final rv = c.of(['review', 'notes', 'note', 'comment']);
+  final sid = c.of(['tmdb season id']);
+  final lk = c.of(['liked', 'favourite', 'favorite']);
+  final ew = c.of(['earlier watches']);
+  final ws = c.of(['whole show rating']);
+  // Other dates the file has: offered in the review, never filled in by themselves.
+  final more = [
+    for (final (col, label, rank) in const [
+      ('review date', 'the date on your review', 20),
+      ('date rated', 'the day you rated it', 21),
+      ('date updated', 'the day you last changed it', 22),
+      ('added to watched', 'the day it was added to Watched', 23),
+      ('added to currently watching', 'the day it was added to Currently watching', 24),
+      ('added to paused', 'the day it was added to Paused', 25),
+      ('added to dropped', 'the day it was added to Dropped', 26),
+      ('added to watchlist', 'the day it was added to your Watchlist', 27),
+    ])
+      if (c.h.contains(col)) (c.h.indexOf(col), label, rank),
+  ];
   final pr = c.of(['progress', 'episodes watched', 'hours played', 'hours']);
   // Stars out of 5 (as Backloggd and Serializd show them) unless the file goes higher.
   final ratings = [for (final r in rows.skip(1)) double.tryParse(_at(r, ri))].whereType<double>();
@@ -332,8 +369,10 @@ void _genericFile(String site, String file, List<List<String>> rows, Map<String,
     final y = int.tryParse(RegExp(r'\d{4}').firstMatch(_at(r, yi))?.group(0) ?? '');
     final season = int.tryParse(_at(r, se));
     final tmdb = _at(r, ti), igdb = _at(r, gi);
+    final seasonId = sid < 0 ? null : int.tryParse(_at(r, sid));
+    final next = _at(r, se).toLowerCase() == 'next';
     final key = tmdb.isNotEmpty
-        ? 'tmdb:$tmdb${season == null ? '' : ':s$season'}'
+        ? 'tmdb:$tmdb${seasonId != null ? ':id$seasonId' : next ? ':next' : season == null ? '' : ':s$season'}'
         : igdb.isNotEmpty
             ? 'igdb:$igdb'
             : '${normTitle(n)}|${y ?? ''}${season == null ? '' : '|s$season'}';
@@ -352,13 +391,27 @@ void _genericFile(String site, String file, List<List<String>> rows, Map<String,
         ref: tmdb.isNotEmpty ? 'tmdb:tv:$tmdb' : (igdb.isNotEmpty ? 'igdb:$igdb' : null),
       ),
     );
+    e.seasonId = seasonId;
+    e.nextSeason = next;
     final raw = _at(r, si);
     if (raw.isNotEmpty) e.lists.add(raw);
+    if (lk >= 0 && const {'yes', 'true', '1'}.contains(_at(r, lk).toLowerCase())) e.favourite = true;
+    for (final (i, label, rank) in more) {
+      final d = anyDate(_at(r, i));
+      if (d != null) e.dates.add(DateChoice(label, end: d, rank: rank, auto: false));
+    }
+    if (ew >= 0) {
+      for (final x in _at(r, ew).split(';')) {
+        final d = Day.tryParse(anyDate(x) ?? '');
+        if (d != null) e.runs.add(Run(start: d, end: d));
+      }
+    }
     final rating = anyRating(_at(r, ri), outOf: ratingScale);
     if (rating != null) e.rating = rating;
     final s = anyDate(_at(r, st0)), f = anyDate(_at(r, en));
     if (s != null || f != null) e.dates.add(DateChoice('your ${importSites[site] ?? site} log', start: s, end: f, rank: 1));
     if (rv >= 0 && _at(r, rv).isNotEmpty) e.note ??= _at(r, rv);
+    e.showRating ??= anyRating(_at(r, ws), outOf: 10);
     final prog = int.tryParse(RegExp(r'\d+').firstMatch(_at(r, pr))?.group(0) ?? '');
     if (prog != null) e.progress = prog;
     if (pi >= 0 && _at(r, pi).isNotEmpty) e.platform = _at(r, pi);
@@ -401,7 +454,8 @@ void _settle(SiteEntry e) {
   }
   // The same day from two places is one choice.
   final seen = <String>{};
-  e.dates.removeWhere((d) => !seen.add('${d.start}|${d.end}'));
+  e.dates.sort((a, b) => a.rank.compareTo(b.rank));
+  e.dates.removeWhere((d) => !seen.add('${d.start}|${d.end}|${d.auto ? '' : d.label}'));
   e.dates.sort((a, b) => a.rank != b.rank ? a.rank.compareTo(b.rank) : (b.end ?? b.start ?? '').compareTo(a.end ?? a.start ?? ''));
   // Letterboxd: every diary entry is a watch; the latest is this one, the rest rewatches.
   final diary = e.dates.where((d) => d.rank == 1 && e.site == 'letterboxd').toList()..sort((a, b) => (a.end ?? '').compareTo(b.end ?? ''));
@@ -412,10 +466,53 @@ void _settle(SiteEntry e) {
     e.dates.removeWhere((d) => diary.take(diary.length - 1).contains(d));
   }
   e.progress = e.site == 'letterboxd' ? null : e.progress;
-  final best = e.dates.firstOrNull;
+  final best = e.dates.where((d) => d.auto).firstOrNull;
   if (best != null) {
     e.start = best.start ?? best.end;
     e.end = e.status == S.completed ? (best.end ?? best.start) : best.end;
+  }
+}
+
+/// Gives TV entries their season number: from TMDB's season id, or the first
+/// season that isn't watched. [seasonsOf] gives a show's season ids → numbers.
+/// A "next" entry is dropped when every season is already watched.
+Future<void> resolveSeasons(List<SiteEntry> entries, Future<Map<int, int>> Function(String show) seasonsOf, {Future<bool> Function(int i, int total, String name)? onShow}) async {
+  final by = <String, List<SiteEntry>>{};
+  for (final e in entries) {
+    if (e.ref != null && e.ref!.startsWith('tmdb:tv:')) (by[e.ref!.substring(8)] ??= []).add(e);
+  }
+  by.removeWhere((_, es) => !es.any((e) => e.nextSeason || e.showRating != null || (e.seasonId != null && e.season == null)));
+  var i = 0;
+  for (final MapEntry(key: show, value: es) in by.entries) {
+    if (onShow != null && !await onShow(i++, by.length, es.first.name)) return;
+    Map<int, int> ids;
+    try {
+      ids = await seasonsOf(show);
+    } catch (e) {
+      for (final x in es.where((x) => x.season == null)) {
+        x.unresolved = 'TMDB didn\'t answer, so its season isn\'t known. It isn\'t remembered: import again to retry.';
+      }
+      continue;
+    }
+    for (final x in es.where((x) => x.season == null && x.seasonId != null)) {
+      x.season = ids[x.seasonId];
+      if (x.season == null) x.unresolved = 'TMDB no longer has this season under that id.';
+    }
+    // A show with one season: its rating is the season's too.
+    if (ids.values.where((n) => n > 0).length == 1) {
+      for (final x in es.where((x) => x.season == ids.values.firstWhere((n) => n > 0) && x.status == S.completed)) {
+        x.rating ??= x.showRating;
+      }
+    }
+    final done = {for (final x in es) if (x.status == S.completed) ?x.season};
+    final left = ids.values.where((n) => n > 0 && !done.contains(n)).toList()..sort();
+    for (final x in es.where((x) => x.nextSeason && x.season == null)) {
+      if (left.isEmpty) {
+        entries.remove(x);
+      } else {
+        x.season = left.first;
+      }
+    }
   }
 }
 

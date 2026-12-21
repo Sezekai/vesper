@@ -484,7 +484,7 @@ class Tmdb extends Source {
 
   /// The show itself, with its seasons listed so each can be added on its own.
   Future<Found> _show(String id) async {
-    final m = await _get('/tv/$id', {'append_to_response': 'credits'}) as Map;
+    final m = await _showRaw(id);
     final f = _parseBasic(m, 'tv');
     _fillShow(f, m);
     f.seasons = [
@@ -515,8 +515,25 @@ class Tmdb extends Source {
   }
 
   /// One season as its own title: "Show — Season 2", linked to the other seasons.
+  // Shows asked for lately: importing many seasons of one asks once.
+  final _shows = <String, (DateTime, Map)>{};
+  Future<Map> _showRaw(String id) async {
+    final old = _shows[id];
+    if (old != null && DateTime.now().difference(old.$1).inMinutes < 30) return old.$2;
+    final m = await _get('/tv/$id', {'append_to_response': 'credits'}) as Map;
+    if (_shows.length > 300) _shows.clear();
+    _shows[id] = (DateTime.now(), m);
+    return m;
+  }
+
+  /// A show's season ids → season numbers.
+  Future<Map<int, int>> seasonNumbers(String showId) async => {
+        for (final x in ((await _showRaw(showId))['seasons'] as List? ?? const []))
+          if (_int((x as Map)['id']) != null && _int(x['season_number']) != null) _int(x['id'])!: _int(x['season_number'])!,
+      };
+
   Future<Found> season(String showId, int n) async {
-    final show = await _get('/tv/$showId', {'append_to_response': 'credits'}) as Map;
+    final show = await _showRaw(showId);
     final s = await _get('/tv/$showId/season/$n') as Map;
     final base = _parseBasic(show, 'tv');
     _fillShow(base, show);

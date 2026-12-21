@@ -19,7 +19,7 @@ import 'widgets.dart';
 const siteHelp = {
   'imdb': '**IMDb**: Your ratings → ⋯ → Export; Your watchlist → ⋯ → Export; Your lists → Check-ins → ⋯ → Export. Choose all the .csv files together.',
   'letterboxd': '**Letterboxd**: Settings → Data → Export your data. Choose the .zip as it is.',
-  'serializd': '**Serializd**: your data export (.csv or .json). Shows, seasons, ratings and dates are read from its columns.',
+  'serializd': '**Serializd**: the .csv from the Vesper exporter for Tampermonkey. Every season with its rating, dates and list. Needs your TMDB key (Settings → Lookup).',
   'backloggd': '**Backloggd**: the .json and/or .csv from the Backloggd export extension (pick both if you have both). Status, rating, every playthrough with its dates, platform, hours, reviews and liked games.',
   'anilist': '**AniList**: your username (the profile must be public). Everything: status, score, progress, dates, rewatches, notes.',
 };
@@ -45,6 +45,10 @@ class _SiteImportCardsState extends State<SiteImportCards> {
     try {
       final b = await read();
       if (!mounted) return;
+      if (b.entries.any((e) => e.ref?.startsWith('tmdb:') ?? false) && !Lookup.I.tmdb.ready) {
+        setState(() => error = 'TV shows are looked up on TMDB. Add your TMDB key in Settings → Lookup first, then import again.');
+        return;
+      }
       if (b.entries.isEmpty) {
         setState(() => error = 'Nothing to import was found in ${b.files.isEmpty ? 'that' : b.files.join(', ')}.');
         return;
@@ -144,12 +148,22 @@ class ImpRow {
   final List<int> ratingChoices = [];
   int? season;
 
+  /// The whole show's rating, on the first row of each show only.
+  int? showRating;
+  String? get showId {
+    final id = have?.source == 'tmdb' ? have!.sourceId : (m.match?.source == 'tmdb' ? m.match!.sourceId : null);
+    return RegExp(r'^tv:([^:]+)').firstMatch(id ?? '')?.group(1);
+  }
+
   /// For a title you have: each change, and whether to make it.
   final Map<String, bool> changeOn = {};
   Map<String, (String, String)> changes = {};
 
   String get sites => {for (final e in entries) importSites[e.site] ?? e.site}.join(' · ');
-  String get section => m.local == null && m.match == null ? 'missing' : (have != null ? (changes.isEmpty ? 'same' : 'changes') : 'new');
+  /// Dates were found for a title you have that has none.
+  bool get offersDates => have != null && have!.start == null && have!.end == null && have!.status != S.planned && dateChoices.isNotEmpty;
+  bool filled = false;
+  String get section => m.local == null && m.match == null ? 'missing' : (have != null ? (changes.isEmpty && !offersDates ? 'same' : 'changes') : 'new');
 }
 
 /// Reads → leaves out what earlier imports already did → matches (a job with
@@ -163,12 +177,23 @@ void startSiteImport(SiteBatch b) {
     toast('Everything in that $name import was imported before ($before titles). Settings → Data can forget it.');
     return;
   }
-  final rows = [for (final e in fresh) MatchRow(e)];
   Jobs.I.add(Job('Matching ${fresh.length} titles from $name', (j) async {
+    // Seasons first (what was imported before still counts as watched).
+    await resolveSeasons(b.entries, Lookup.I.tmdb.seasonNumbers, onShow: (i, n, show) async {
+      j.progress(i, total: n + fresh.length, detail: 'Finding the seasons of $show');
+      return j.checkpoint();
+    });
+    fresh.removeWhere((e) => !b.entries.contains(e));
+    final rows = [for (final e in fresh) MatchRow(e)];
     for (var i = 0; i < rows.length; i++) {
       if (!await j.checkpoint()) break;
       j.progress(i, total: rows.length, detail: rows[i].item.name);
-      await matchOne(rows[i]);
+      final e = rows[i].item as SiteEntry;
+      if (e.unresolved != null || ((e.nextSeason || e.seasonId != null) && e.season == null)) {
+        rows[i].error = e.unresolved ?? 'Its season wasn\'t looked up.';
+      } else {
+        await matchOne(rows[i]);
+      }
     }
     j.progress(rows.length, total: rows.length);
     final ctx = navKey.currentContext;
@@ -195,8 +220,16 @@ List<ImpRow> _group(List<MatchRow> ms) {
     if (key != null) by[key] = r;
     out.add(r);
   }
+  final rated = <String>{};
   for (final r in out) {
     settleRow(r);
+    // Once a show is enough for the show's own rating.
+    if (r.showRating != null && r.showId != null && !rated.add(r.showId!)) {
+      for (final e in r.entries) {
+        e.showRating = null;
+      }
+      settleRow(r);
+    }
   }
   return out;
 }
@@ -208,8 +241,9 @@ void settleRow(ImpRow r) {
   r.status = order.firstWhere((s) => es.any((e) => e.status == s), orElse: () => S.planned);
   r.dateChoices
     ..clear()
-    ..addAll({for (final e in es) ...e.dates}.toList()..sort((a, b) => a.rank.compareTo(b.rank)));
-  final best = r.dateChoices.firstOrNull;
+    ..addAll(mergeDates([for (final e in es) ...e.dates]));
+  final best = r.dateChoices.where((d) => d.auto).firstOrNull;
+  r.filled = false;
   r.start = best == null ? null : best.start ?? best.end;
   r.end = best == null ? null : (r.status == S.completed ? best.end ?? best.start : best.end);
   r.ratingChoices
@@ -225,6 +259,7 @@ void settleRow(ImpRow r) {
     ..addAll({for (final e in es) ?e.note});
   r.season = es.map((e) => e.season).whereType<int>().firstOrNull;
   r.favourite = es.any((e) => e.favourite);
+  r.showRating = es.map((e) => e.showRating).whereType<int>().firstOrNull;
   r.have = r.m.local ?? (r.m.match == null ? null : st.findBySource(r.m.match!.source, r.m.match!.sourceId));
   diffRow(r);
   if (r.section == 'missing') r.include = false;
@@ -242,6 +277,8 @@ void diffRow(ImpRow r) {
   if (r.rating != null && r.rating != t.rating) r.changes['rating'] = (t.rating == null ? 'none' : '${t.rating}/10', '${r.rating}/10');
   if (r.runs.length > t.runs.length) r.changes['runs'] = ('${t.runs.length}', '${r.runs.length}');
   if (r.progress != null && r.progress! > t.progress) r.changes['progress'] = ('${t.progress}', '${r.progress}');
+  final show = st.seriesOf(t);
+  if (r.showRating != null && r.showRating != show?.rating) r.changes['showRating'] = (show?.rating == null ? 'none' : '${show!.rating}/10', '${r.showRating}/10');
   if (r.favourite && !t.favourite) r.changes['favourite'] = ('', 'yes');
   final existingNotes = st.notesOf(t.id).map((n) => n.text).toSet();
   if (r.notes.any((n) => !existingNotes.contains(n))) r.changes['note'] = ('', r.notes.firstWhere((n) => !existingNotes.contains(n)));
@@ -251,6 +288,30 @@ void diffRow(ImpRow r) {
 }
 
 // ---------------------------------------------------------------- the review
+
+/// Puts a TMDB show's seasons on one series page, and rates the show itself.
+Future<void> groupShow(String showId, int? rating) async {
+  final parts = st.seasonsOfShow('tmdb', 'tv:$showId');
+  if (parts.isEmpty) return;
+  var sid = parts.map((t) => t.seriesId).whereType<String>().firstOrNull;
+  if (sid == null) {
+    Map<String, Object?> f;
+    try {
+      f = (await Lookup.I.tmdb.details(Found(source: 'tmdb', sourceId: 'tv:$showId', name: parts.first.name, media: 'tv'))).toFields();
+    } catch (_) {
+      // Offline: what its first season says will do.
+      f = {...parts.first.f, 'name': parts.first.name.split(' — ').first, 'source': 'tmdb', 'sourceId': 'tv:$showId'};
+    }
+    sid = st.seriesFor(f);
+  }
+  st.batch(() {
+    for (final t in parts.where((t) => t.seriesId == null)) {
+      st.joinSeries(t, sid!, int.tryParse(t.sourceId!.split(':s').last) ?? st.nextPartNo(sid));
+    }
+    final x = st.series(sid);
+    if (x != null && rating != null && x.rating != rating) st.update(x, {'rating': rating}, kind: 'import', source: 'import');
+  });
+}
 
 class SiteReview extends StatefulWidget {
   const SiteReview({super.key, required this.site, required this.rows, required this.before});
@@ -263,6 +324,7 @@ class SiteReview extends StatefulWidget {
 
 /// Presses Apply on the open site review (for the self-test).
 VoidCallback? applyOpenSiteReview;
+void Function(String label)? fillOpenSiteReview;
 
 class _SiteReviewState extends State<SiteReview> {
   late String section = _count('new') > 0 ? 'new' : (_count('changes') > 0 ? 'changes' : 'missing');
@@ -274,6 +336,7 @@ class _SiteReviewState extends State<SiteReview> {
   void initState() {
     super.initState();
     applyOpenSiteReview = _apply;
+    fillOpenSiteReview = (l) => _fill(widget.rows, l);
   }
 
   @override
@@ -329,6 +392,7 @@ class _SiteReviewState extends State<SiteReview> {
                     })),
               ],
             ]),
+            if (section != 'same' && section != 'missing') _fillBar(rows),
             const SizedBox(height: 8),
             Expanded(
               child: rows.isEmpty
@@ -369,6 +433,7 @@ class _SiteReviewState extends State<SiteReview> {
               if (t == null && f != null) [f.format ?? mt.name, if (f.year != null) '${f.year}', Lookup.I.byId(f.source)?.name ?? ''].where((x) => x.isNotEmpty).join(' · '),
               if (t != null) 'In your ${S.tabName(t.status)}',
               if (r.m.local == null && f != null && r.m.confidence < 0.75) 'check this match',
+              if (t == null && f == null) ?r.m.error,
             ].join('  ·  '),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
@@ -395,6 +460,7 @@ class _SiteReviewState extends State<SiteReview> {
                 'start' => 'Started: ${c.value.$1} → ${c.value.$2}',
                 'end' => 'Finished: ${c.value.$1} → ${c.value.$2}',
                 'rating' => 'Rating: ${c.value.$1} → ${c.value.$2}',
+                'showRating' => 'Whole show: ${c.value.$1} → ${c.value.$2}',
                 'runs' => 'Earlier ${mt.group == 'read' ? 'reads' : mt.group == 'play' ? 'playthroughs' : 'watches'}: ${c.value.$1} → ${c.value.$2}',
                 'progress' => 'Progress: ${c.value.$1} → ${c.value.$2} ${mt.units}',
                 'favourite' => 'Mark as a favourite',
@@ -403,7 +469,8 @@ class _SiteReviewState extends State<SiteReview> {
               style: ts(size: 12),
             ),
           ),
-        if (r.dateChoices.length > 1) _dateChoice(r),
+        if (r.dateChoices.isNotEmpty) ...[_dateBtn(r, true), _dateBtn(r, false)],
+        if (r.dateChoices.length > 1 || r.dateChoices.any((d) => !d.auto)) _dateChoice(r),
         if (r.ratingChoices.length > 1) _ratingChoice(r),
       ]);
     } else if (r.section == 'new') {
@@ -427,19 +494,14 @@ class _SiteReviewState extends State<SiteReview> {
 
   /// The tab, dates, rating and rewatches a new title gets.
   Widget _editors(ImpRow r, MediaType mt) {
-    Day? d(String? x) => x == null ? null : Day.tryParse(x);
-    Widget date(String label, String? v, void Function(String?) set) => Builder(
-          builder: (b) => Btn('$label ${d(v) == null ? 'not set' : fullDayLabel(d(v)!)}', icon: Icons.event_outlined, dense: true, onTap: () async {
-            final got = await pickDate(b, d(v), label);
-            if (got != null) setState(() => set(got.$1 ? null : got.$2.toString()));
-          }),
-        );
     return Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
       Drop<String>(value: r.status, items: [for (final s in S.all) (s, S.label(s, mt))], onChanged: (v) => setState(() => r.status = v)),
-      date('Started', r.start, (v) => r.start = v),
-      date('Finished', r.end, (v) => r.end = v),
+      _dateBtn(r, true),
+      _dateBtn(r, false),
       Drop<int>(value: r.rating ?? 0, prefix: 'Rating: ', items: [(0, 'none'), for (var n = 10; n >= 1; n--) (n, '$n/10')], onChanged: (v) => setState(() => r.rating = v == 0 ? null : v)),
-      if (r.dateChoices.length > 1) _dateChoice(r),
+      if (r.showRating != null && r.showId != null)
+        Drop<int>(value: r.showRating!, prefix: 'Whole show: ', items: [(0, 'none'), for (var n = 10; n >= 1; n--) (n, '$n/10')], onChanged: (v) => setState(() => r.showRating = v)),
+      if (r.dateChoices.length > 1 || r.dateChoices.any((d) => !d.auto)) _dateChoice(r),
       if (r.runs.isNotEmpty) Text('+ ${r.runs.length} earlier ${mt.group == 'read' ? 'read' : 'watch'}${r.runs.length == 1 ? '' : 'es'}', style: ts(c: tk.sec, size: 12)),
       if (r.progress != null && r.progress! > 0) Text('${r.progress} ${mt.units}', style: ts(c: tk.sec, size: 12)),
       if (r.favourite) Text('♥ favourite', style: ts(c: tk.sec, size: 12)),
@@ -447,9 +509,99 @@ class _SiteReviewState extends State<SiteReview> {
     ]);
   }
 
-  /// More than one date for it (a diary date, a check-in, the day rated…): pick one.
+  static String _dayOf(String d) => fullDayLabel(Day.tryParse(d)!);
+
+  /// Started or Finished: one of the dates found, any other day, or none.
+  Widget _dateBtn(ImpRow r, bool start) => Builder(
+        builder: (b) {
+          final v = start ? r.start : r.end;
+          final label = start ? 'Started' : 'Finished';
+          return Btn('$label ${v == null ? 'not set' : _dayOf(v)}', icon: Icons.event_outlined, dense: true, onTap: () async {
+            void set(String? x) => setState(() {
+                  start ? r.start = x : r.end = x;
+                  r.filled = false;
+                  diffRow(r);
+                });
+            var pick = 'other';
+            if (r.dateChoices.isNotEmpty) {
+              final got = await menuAt(b, [
+                for (var k = 0; k < r.dateChoices.length; k++)
+                  ('${_dayOf(start ? r.dateChoices[k].start ?? r.dateChoices[k].day : r.dateChoices[k].day)} · ${r.dateChoices[k].label}', Icons.event_outlined, '$k'),
+                ('Another date…', Icons.edit_calendar_outlined, 'other'),
+                if (v != null) ('No date', Icons.close, 'none'),
+              ], width: 420);
+              if (got == null) return;
+              pick = got;
+            }
+            if (pick == 'none') return set(null);
+            if (pick == 'other') {
+              if (!b.mounted) return;
+              final got = await pickDate(b, v == null ? null : Day.tryParse(v), label);
+              if (got != null) set(got.$1 ? null : got.$2.toString());
+              return;
+            }
+            final c = r.dateChoices[int.parse(pick)];
+            set(start ? c.start ?? c.end : c.day);
+          });
+        },
+      );
+
+  void _use(ImpRow r, DateChoice c) {
+    r.start = c.start ?? c.end;
+    r.end = r.status == S.completed ? c.end ?? c.start : (c.auto ? c.end : null);
+    diffRow(r);
+  }
+
+  bool _empty(ImpRow r) => r.status != S.planned && r.start == null && r.end == null && (r.have == null || r.offersDates);
+
+  void _fill(List<ImpRow> rows, String label) => setState(() {
+        for (final r in rows.where(_empty).toList()) {
+          final c = r.dateChoices.where((c) => c.label == label).firstOrNull;
+          if (c == null) continue;
+          _use(r, c);
+          r.filled = true;
+        }
+      });
+
+  /// For all the titles shown that have no dates: use one kind of date the site had.
+  Widget _fillBar(List<ImpRow> rows) {
+    final empty = rows.where(_empty);
+    final n = <String, int>{};
+    for (final r in empty) {
+      for (final l in {for (final c in r.dateChoices) c.label}) {
+        n[l] = (n[l] ?? 0) + 1;
+      }
+    }
+    final filled = rows.where((r) => r.filled).toList();
+    if (n.isEmpty && filled.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        if (n.isNotEmpty) ...[
+          Text('${empty.length} here have no dates.', style: ts(c: tk.sec, size: 12.5)),
+          Builder(
+            builder: (b) => Btn('Fill empty dates from…', icon: Icons.event_available_outlined, dense: true, onTap: () async {
+              final pick = await menuAt(b, [for (final e in n.entries) ('${e.key} (${e.value})', Icons.event_outlined, e.key)], width: 420);
+              if (pick == null) return;
+              _fill(rows, pick);
+            }),
+          ),
+        ],
+        if (filled.isNotEmpty)
+          Btn.ghost('Take back ${filled.length} filled dates', dense: true, onTap: () => setState(() {
+                for (final r in filled) {
+                  r.start = r.end = null;
+                  r.filled = false;
+                  diffRow(r);
+                }
+              })),
+      ]),
+    );
+  }
+
+  /// More than one date for it (a diary date, a check-in, the day rated…): one for both.
   Widget _dateChoice(ImpRow r) => Builder(
-        builder: (b) => Btn('${r.dateChoices.length} dates found', icon: Icons.event_repeat, dense: true, onTap: () async {
+        builder: (b) => Btn('${r.dateChoices.length} date${r.dateChoices.length == 1 ? '' : 's'} found', icon: Icons.event_repeat, dense: true, onTap: () async {
           final pick = await menuAt(b, [
             for (var k = 0; k < r.dateChoices.length; k++)
               (
@@ -461,9 +613,8 @@ class _SiteReviewState extends State<SiteReview> {
           if (pick == null) return;
           final c = r.dateChoices[int.parse(pick)];
           setState(() {
-            r.start = c.start ?? c.end;
-            r.end = r.status == S.completed ? c.end ?? c.start : c.end;
-            diffRow(r);
+            _use(r, c);
+            r.filled = false;
           });
         }),
       );
@@ -512,6 +663,8 @@ class _SiteReviewState extends State<SiteReview> {
     Jobs.I.add(Job('Importing from ${importSites[site] ?? site}', (j) async {
       var added = 0, updated = 0, left = 0, failed = 0;
       final memo = st.importMemo();
+      // Shows with a season added, or a rating of their own: show → that rating.
+      final shows = <String, int?>{};
       for (var i = 0; i < rows.length; i++) {
         if (!await j.checkpoint()) break;
         final r = rows[i];
@@ -526,7 +679,8 @@ class _SiteReviewState extends State<SiteReview> {
           case 'same':
             remember('same', r.have?.id);
           case 'missing':
-            remember('skipped', null);
+            // Its lookup failed: leave it for next time.
+            if (!r.entries.any((e) => e.unresolved != null)) remember('skipped', null);
             left++;
           case 'changes':
             if (!r.include || !r.changeOn.values.any((v) => v)) {
@@ -552,6 +706,7 @@ class _SiteReviewState extends State<SiteReview> {
                   st.addNote(t.id, n);
                 }
               }
+              if (on('showRating') && r.showId != null) shows[r.showId!] = r.showRating;
               remember('updated', t.id);
             });
             updated++;
@@ -574,6 +729,7 @@ class _SiteReviewState extends State<SiteReview> {
             final have = st.findBySource(f.source, f.sourceId);
             if (have != null) {
               remember('same', have.id);
+              if (r.showId != null && (r.showRating ?? 0) > 0) shows[r.showId!] = r.showRating;
               continue;
             }
             st.batch(() {
@@ -591,10 +747,17 @@ class _SiteReviewState extends State<SiteReview> {
               }
               remember('added', id);
             });
+            if (r.showId != null) shows[r.showId!] = shows[r.showId!] ?? (r.showRating == 0 ? null : r.showRating);
             added++;
         }
       }
-      j.progress(rows.length, total: rows.length);
+      // Each show gets its page, with its seasons in it and its own rating.
+      var k = 0;
+      for (final MapEntry(key: id, value: rating) in shows.entries) {
+        j.progress(rows.length + k++, total: rows.length + shows.length, detail: 'Grouping seasons');
+        await groupShow(id, rating);
+      }
+      j.progress(rows.length + shows.length, total: rows.length + shows.length);
       final msg = 'Imported from ${importSites[site] ?? site}: $added added, $updated updated, $left left out${failed > 0 ? ' · $failed with fewer details (their lookups failed)' : ''}';
       toast(msg);
       return msg;

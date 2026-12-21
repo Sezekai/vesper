@@ -131,4 +131,33 @@ void main() {
     final w3 = b.entries.firstWhere((e) => e.name == 'The Witcher 3: Wild Hunt');
     expect((w3.status, w3.rating, w3.start, w3.end, w3.ref), (S.completed, 9, '2020-01-02', '2020-03-04', 'igdb:1942'));
   });
+
+  test('Serializd: seasons by TMDB id, "next" seasons, every date offered, ratings and likes', () async {
+    const head = 'Title,Year,Season,Status,Rating out of 10,Liked,Started,Finished,Earlier watches,Whole show rating,Review date,Date rated,Added to Watched,Added to Currently watching,TMDB ID,TMDB season ID\n';
+    final f = file('serializd-me-seasons.csv', '$head'
+        'Arcane,2021,2,Watched,9,yes,2024-11-24,2024-11-24,2023-01-02,,,2024-11-25,2024-11-24,,94605,351997\n'
+        'Friends,1994,,Watched,5,,,,,8,,2025-01-07,2025-01-06,2025-01-05,1668,4573\n'
+        'Friends,1994,,Watched,,,,,,8,,,2025-01-06,2025-01-05,1668,4574\n'
+        'Friends,1994,next,Watching,,,,,,,,,2025-01-06,2025-01-05,1668,\n'
+        'Vikings,2013,,Watched,,,,,,,,,2024-05-17,2024-05-15,44217,53334\n'
+        'Vikings,2013,next,Watching,,,,,,,,,2024-05-17,2024-05-15,44217,\n'
+        'Gone,2013,,Watched,,,,,,,,,2024-05-17,,999,1\n');
+    final b = await readSiteFiles('serializd', [f]);
+    expect(b.entries.length, 7);
+    await resolveSeasons(b.entries, (show) async => switch (show) {
+          '1668' => {4572: 0, 4573: 1, 4574: 2, 4575: 3},
+          '44217' => {53334: 1},
+          '94605' => {134187: 1, 351997: 2},
+          _ => throw 'offline',
+        });
+    expect(b.entries.length, 6, reason: 'watching a show with every season watched adds nothing');
+    final a = b.entries.firstWhere((e) => e.name == 'Arcane');
+    expect((a.season, a.rating, a.favourite, a.start, a.end, a.runs.single.end.toString()), (2, 9, true, '2024-11-24', '2024-11-24', '2023-01-02'));
+    final fr = b.entries.where((e) => e.name == 'Friends').toList();
+    expect([for (final e in fr) (e.season, e.status)], [(1, S.completed), (2, S.completed), (3, S.progress)]);
+    expect((fr[0].rating, fr[0].start, fr[0].end), (5, null, null), reason: 'other dates are offered, not filled in');
+    expect([for (final d in fr[0].dates) d.day], ['2025-01-07', '2025-01-06', '2025-01-05']);
+    expect((fr[0].showRating, a.showRating), (8, null));
+    expect(b.entries.firstWhere((e) => e.name == 'Gone').unresolved, isNotNull);
+  });
 }

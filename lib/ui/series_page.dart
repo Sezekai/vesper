@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart' hide Title;
 import 'package:path/path.dart' as p;
 
 import '../core/covers.dart';
+import '../core/dates.dart';
 import '../core/file_info.dart';
 import '../core/lookup.dart';
 import '../core/model.dart';
@@ -16,7 +17,7 @@ import 'cover.dart';
 import 'edit_dialog.dart';
 import 'file_add.dart' show pdfFirstPage;
 import 'library_page.dart' show mediaIconForTab;
-import 'title_panel.dart' show isNonLatin, latinNames, refreshTitle;
+import 'title_panel.dart' show RatingBar, isNonLatin, latinNames, refreshTitle;
 import 'widgets.dart';
 
 /// A series' own page: what its parts share, and every part (volume, book,
@@ -294,9 +295,13 @@ class _SeriesPanelState extends State<SeriesPanel> {
                   Text('${counts[s]} ${S.label(s, x.mt).toLowerCase()}', style: ts(c: tk.sec)),
                 ]),
           ]),
+          const SizedBox(height: 10),
+          Text('Your rating for the whole ${x.media == 'tv' ? 'show' : 'series'}${x.rating == null ? '' : ': ${x.rating}/10'}', style: ts(c: tk.sec)),
+          const SizedBox(height: 5),
+          ConstrainedBox(constraints: const BoxConstraints(maxWidth: 380), child: RatingBar(value: x.rating, onChanged: (v) => st.update(x, {'rating': v}))),
           if (parts.any((t) => t.rating != null)) ...[
             const SizedBox(height: 6),
-            Text('Average rating ${(parts.where((t) => t.rating != null).fold<int>(0, (a, t) => a + t.rating!) / parts.where((t) => t.rating != null).length).toStringAsFixed(1)}/10',
+            Text('Average of your ${word.toLowerCase()} ratings: ${(parts.where((t) => t.rating != null).fold<int>(0, (a, t) => a + t.rating!) / parts.where((t) => t.rating != null).length).toStringAsFixed(1)}/10',
                 style: ts(c: tk.sec)),
           ],
         ]),

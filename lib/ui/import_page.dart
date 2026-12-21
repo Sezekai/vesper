@@ -368,6 +368,20 @@ Future<void> matchOne(MatchRow r, {String? query}) async {
   final it = r.item;
   r.error = null;
   r.local = null;
+  // One season of a show, known exactly: only that season is a match, not whichever one you have.
+  if (query == null && it.season != null && (it.ref?.startsWith('tmdb:tv:') ?? false) && Lookup.I.tmdb.ready) {
+    try {
+      r.local = st.findBySource('tmdb', '${it.ref!.substring(5)}:s${it.season}');
+      if (r.local == null) {
+        final f = r.match = await resolveRef(it);
+        if (f != null) r.local = st.findByName(f.name, year: f.year, media: 'tv');
+      }
+      r.confidence = 1;
+    } catch (e) {
+      r.error = e is NetError ? e.message : '$e';
+    }
+    return;
+  }
   if (query == null && it.found == null) {
     final have = st.findByName(it.name.split(' — ').first, year: it.year, media: it.media);
     if (have != null) {

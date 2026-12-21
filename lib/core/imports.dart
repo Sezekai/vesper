@@ -439,8 +439,8 @@ Future<Found?> resolveRef(ImportItem it) async {
     case 'tmdb':
       if (!lk.tmdb.ready) return null;
       if (id.startsWith('tv:')) {
-        // A whole show: its first season (the others are linked to it).
-        return lk.tmdb.season(id.substring(3), 1);
+        // The season it says, else a show's first (the others are linked to it).
+        return lk.tmdb.season(id.substring(3), it.season ?? 1);
       }
       return lk.tmdb.details(Found(source: 'tmdb', sourceId: id, name: it.name, media: 'movie'));
     case 'imdb':

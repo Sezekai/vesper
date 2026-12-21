@@ -534,6 +534,29 @@ Future<void> _runSelftest() async {
         startSiteImport(batch);
         await Future<void>.delayed(const Duration(milliseconds: 400));
         check(Jobs.I.current == null && Jobs.I.queue.isEmpty, 'importing the same again skips everything');
+        // Seasons whose dates are only offered: filled in one go, planned ones left alone.
+        final seasons = [
+          for (final (n, status) in [(1, S.completed), (2, S.completed), (3, S.progress), (4, S.planned)])
+            SiteEntry(site: 'serializd', key: 'demo:$n', name: 'Lanterns', media: 'tv', season: n, status: status, rating: n == 1 ? 8 : null, found: Found(source: 'tmdb', sourceId: 'tv:0:s$n', name: 'Lanterns — Season $n', media: 'tv', release: '2020'))
+              ..showRating = 9
+              ..dates.addAll([
+                const DateChoice('the day you rated it', end: '2025-02-03', rank: 21, auto: false),
+                const DateChoice('the day it was added to Watched', end: '2025-02-01', rank: 23, auto: false),
+              ]),
+        ];
+        startSiteImport(SiteBatch('serializd', seasons));
+        await waitFor('from Serializd');
+        await _screenshot('site-dates');
+        fillOpenSiteReview?.call('the day it was added to Watched');
+        await _screenshot('site-dates-filled');
+        applyOpenSiteReview?.call();
+        await waitFor('Imported from Serializd');
+        String dates(int n) => s.titles.where((t) => t.sourceId == 'tv:0:s$n').map((t) => '${t.start}/${t.end}').join();
+        check(dates(1) == '2025-02-01/2025-02-01' && dates(3) == '2025-02-01/null' && dates(4) == 'null/null', 'offered dates fill empty ones, and only when asked (${dates(1)}, ${dates(3)}, ${dates(4)})');
+        final show = s.allSeries.where((x) => x.sourceId == 'tv:0').toList();
+        check(show.length == 1 && show.first.rating == 9 && s.partsOf(show.first.id).length == 4 && s.partsOf(show.first.id).first.rating == 8, 'a show gets one page with its seasons and its own rating (${show.map((x) => x.rating)})');
+        nav.openTitle(show.first.id, wide: true);
+        await _screenshot('show-page');
         nav.openSettings('data');
         await _screenshot('settings-imports');
         nav.go(PageId.library);

@@ -16,8 +16,6 @@
     ['Paused', 'Paused', ['paused_page/{n}?sort_by=date_added_desc', 'pausedpage_v2/{n}?sort_by=date_added_desc']],
     ['Dropped', 'Dropped', ['dropped_page/{n}?sort_by=date_added_desc', 'droppedpage_v2/{n}?sort_by=date_added_desc']],
   ];
-  // When a show is on more than one list, the first of these wins.
-  const STATUS_ORDER = ['Watching', 'Paused', 'Dropped', 'Watched', 'Watchlist'];
 
   // Firefox gives content scripts `content.fetch`, which sends the request as the page itself (with its sign-in).
   // eslint-disable-next-line no-undef
@@ -190,7 +188,7 @@
     const left = p > 0.02 ? (gone / p) * (1 - p) : null;
     els.time.textContent = `${fmt(gone)} gone · ${left == null ? 'working out time left…' : fmt(left) + ' left'}`;
     if (step) els.step.textContent = step;
-    els.counts.textContent = `${job.diary.length} diary entries · ${Object.keys(job.lists).length} shows on lists · ${Object.keys(job.shows).length} shows looked up · ${job.requests} requests${job.failed ? ` · ${job.failed} failed` : ''}`;
+    els.counts.textContent = `${job.reviews.size} ratings and reviews · ${job.diary.length} diary entries · ${Object.keys(job.lists).length} shows on lists · ${job.requests} requests`;
   }
 
   // ------------------------------------------------------------------ API
@@ -334,6 +332,30 @@
   }
 
   // ------------------------------------------------------------------ export
+  const RUN_KEY = 'vesper-export-run';
+
+  // The Reviews page's addresses. One that hides plain ratings is also asked with them shown.
+  function reviewPaths(user) {
+    const out = [];
+    for (const t of learned(user, ['review'], ['diary'])) {
+      const shown = t.replace(/([?&][^=&]*rating[^=&]*=)false/i, '$1true');
+      for (const x of [shown, t]) if (!out.includes(x)) out.push(x);
+    }
+    return out.slice(0, 8);
+  }
+
+  // After the script opened the Reviews page: wait for it to load its list, then export.
+  async function resume() {
+    if (sessionStorage.getItem(RUN_KEY) !== 'open') return;
+    sessionStorage.setItem(RUN_KEY, 'opened');
+    openPanel();
+    const user = els.user.value.trim();
+    els.step.textContent = 'Waiting for your Reviews page to load…';
+    for (let i = 0; i < 40 && !reviewPaths(user).length; i++) await sleep(500);
+    await sleep(500);
+    start();
+  }
+
   async function start() {
     const user = els.user.value.trim().replace(/^@/, '');
     if (!user) {
@@ -342,6 +364,14 @@
       return;
     }
     localStorage.setItem('vesper-export-user', user);
+    // Ratings are on the Reviews page. If the script hasn't seen that page load yet, open it and carry on there.
+    if (!reviewPaths(user).length && sessionStorage.getItem(RUN_KEY) !== 'opened') {
+      sessionStorage.setItem(RUN_KEY, 'open');
+      els.step.textContent = 'Opening your Reviews page, where your ratings are…';
+      location.href = `${location.origin}/user/${encodeURIComponent(user)}/reviews`;
+      return;
+    }
+    sessionStorage.removeItem(RUN_KEY);
     els.start.style.display = 'none';
     els.stop.style.display = '';
     els.again.style.display = 'none';
@@ -350,12 +380,10 @@
     job = {
       user, t0: Date.now(), stopped: false, requests: 0, failed: 0, done: 0, tried: [], missing: [], base: apiBase(user), way: null,
       known: {}, // label → pages
-      showsToLook: 0,
-      diary: [], lists: {}, shows: {}, raw: { user, exported: new Date().toISOString(), diary: [], lists: {}, shows: {} },
+      diary: [], reviews: new Map(), lists: {}, raw: { user, exported: new Date().toISOString(), diary: [], reviews: [], lists: {} },
       total() {
-        // Every list's pages (one each until its first page says how many), plus one per show.
-        const listPages = ['Diary', ...LISTS.map((l) => l[0])].reduce((a, l) => a + (this.known[l] ?? 1), 0);
-        return listPages + this.showsToLook;
+        // Every list's pages (one each until its first page says how many).
+        return Math.max(this.done, ['Diary', 'Ratings and reviews', ...LISTS.map((l) => l[0])].reduce((a, l) => a + (this.known[l] ?? 1), 0));
       },
     };
     try {
@@ -368,6 +396,24 @@
       if (d == null) throw new Error('NODIARY');
       job.raw.diary = d;
 
+      // Ratings and reviews: what's rated but not in the diary is only here.
+      // Several addresses can be known (the page's filters); together they give everything.
+      let gotReviews = false;
+      const seenPaths = reviewPaths(user);
+      for (const t of seenPaths.length ? seenPaths : ['user/{u}/reviews?page={n}']) {
+        const r = await readList([t], 'Ratings and reviews', (got) => {
+          for (const x of got) {
+            const id = first(x.id, x.reviewId, x.review_id);
+            if (first(x.showId, x.show_id, x.show?.id) != null) job.reviews.set(String(id ?? JSON.stringify(x)), x);
+          }
+        });
+        if (r != null) {
+          gotReviews = true;
+          job.raw.reviews.push(...r);
+        }
+      }
+      if (!gotReviews) job.missing.push('Ratings and reviews');
+
       // The lists: watched, watching, watchlist, paused, dropped.
       for (const [label, status, paths] of LISTS) {
         const words = { Watched: [['watched'], ['currently']], 'Currently watching': [['currently', 'watching_page', 'watchingpage'], []], Watchlist: [['watchlist'], []], Paused: [['pause'], []], Dropped: [['drop'], []] }[label];
@@ -375,11 +421,12 @@
             for (const it of got) {
               const id = first(it.showId, it.show_id, it.show?.id, it.id);
               if (id == null) continue;
-              const e = (job.lists[id] ??= { statuses: [], added: '', name: '', item: it, seasons: {} });
+              const e = (job.lists[id] ??= { statuses: [], added: {}, name: '', year: '', seasons: {} });
               const ss = first(it.seasonIds, it.season_ids, it.watchedSeasonIds, it.seasons);
               if (Array.isArray(ss)) e.seasons[status] = [...(e.seasons[status] || []), ...ss.map((x) => String(x && typeof x === 'object' ? first(x.id, x.seasonId, x.season_id) : x))];
               e.statuses.push(status);
-              e.added = e.added || day(first(it.dateAdded, it.date_added, it.createdAt, it.created_at));
+              e.added[status] = e.added[status] || day(first(it.dateAdded, it.date_added, it.createdAt, it.created_at));
+              e.year = e.year || (String(first(it.premiereDate, it.premiere_date) || '').match(/\d{4}/) || [''])[0];
               e.name = e.name || first(it.showName, it.show_name, it.show?.name, it.name, it.title) || '';
             }
         });
@@ -391,25 +438,6 @@
         job.raw.lists[label] = raw ?? 'not available';
       }
 
-      // Each show once: its name, first-air year and seasons.
-      const ids = new Set([...job.diary.map((r) => first(r.showId, r.show_id, r.show?.id)), ...Object.keys(job.lists)].filter((x) => x != null).map(String));
-      job.showsToLook = ids.size;
-      let i = 0;
-      for (const id of ids) {
-        i++;
-        try {
-          const j = await api(`show/${id}`);
-          if (j) {
-            job.shows[id] = j;
-            job.raw.shows[id] = j;
-          }
-        } catch (e) {
-          if (e.message === 'stopped') throw e;
-          job.failed++;
-        }
-        job.done++;
-        show(job.done, job.total(), `Looking up shows: ${i} of ${ids.size}`);
-      }
       show(job.total(), job.total(), 'Done.');
       saveFiles();
     } catch (e) {
@@ -434,134 +462,116 @@
   }
 
   // ------------------------------------------------------------------ files
-  function showInfo(id) {
-    const j = job.shows[id] || {};
-    const s = j.show && typeof j.show === 'object' ? j.show : j;
-    const seasons = (s.seasons || j.seasons || []).map((x) => ({
-      id: String(first(x.id, x.seasonId, x.season_id) ?? ''),
-      n: first(x.seasonNumber, x.season_number, x.number),
-      eps: first(x.episodeCount, x.episode_count, x.numberOfEpisodes),
-      name: x.name,
-    }));
-    return {
-      name: first(s.name, s.title, s.showName, s.original_name) || '',
-      year: (String(first(s.premiereDate, s.premiere_date, s.firstAirDate, s.first_air_date, s.releaseDate) || '').match(/\d{4}/) || [''])[0],
-      tmdb: first(s.tmdbId, s.tmdb_id, s.id, id),
-      seasons,
-    };
-  }
+  const LIST_DATES = { Watched: 'Added to Watched', Watching: 'Added to Currently watching', Watchlist: 'Added to Watchlist', Paused: 'Added to Paused', Dropped: 'Added to Dropped' };
+  const COLS = ['Title', 'Year', 'Season', 'Status', 'Rating out of 10', 'Liked', 'Started', 'Finished', 'Earlier watches', 'Episodes watched', 'Review', 'Whole show rating', 'Review date', 'Date rated', 'Date updated', ...Object.values(LIST_DATES), 'TMDB ID', 'TMDB season ID', 'Serializd ID'];
 
+  // One row per season: what each list says about it, with its ratings, reviews and dates.
   function buildRows() {
-    // Ratings: Serializd keeps half stars as 1–10; if every rating is 5 or under with halves, it's out of 5.
-    const rs = job.diary.map((r) => Number(first(r.rating, r.score))).filter((x) => x > 0);
-    const outOf5 = rs.length > 0 && Math.max(...rs) <= 5 && rs.some((x) => x % 1 !== 0);
-    const rate = (v) => (v == null || v === '' || Number(v) <= 0 ? '' : String(outOf5 ? Number(v) * 2 : Number(v)));
-
-    const groups = {}; // showId|season → logs
+    // Every log, rating and review once (the diary's are usually among the reviews too).
+    const all = new Map(job.reviews);
+    const inDiary = new Set();
     for (const r of job.diary) {
-      const showId = String(first(r.showId, r.show_id, r.show?.id) ?? '');
-      if (!showId) continue;
-      const info = showInfo(showId);
-      const seasonId = first(r.seasonId, r.season_id, r.season?.id);
-      let season = first(r.seasonNumber, r.season_number, r.season?.seasonNumber);
-      if (season == null) {
-        // "Season 2", when the entry only has the season's name.
-        const m = String(first(r.seasonName, r.season_name, r.season?.name) || '').match(/^\s*season\s+(\d+)/i);
-        if (m) season = Number(m[1]);
-      }
-      if (season == null && seasonId != null) season = info.seasons.find((s) => s.id === String(seasonId))?.n;
-      const key = `${showId}|${season ?? ''}`;
-      const g = (groups[key] ??= { showId, season, logs: [] });
-      g.logs.push({
-        date: day(first(r.backdate, r.watchedDate, r.dateWatched, r.date_watched, r.loggedDate, r.dateAdded, r.date_added, r.createdAt, r.created_at)),
-        rating: first(r.rating, r.score),
+      const id = String(first(r.id, r.reviewId) ?? JSON.stringify(r));
+      inDiary.add(id);
+      all.set(id, { ...(all.get(id) || {}), ...r });
+    }
+    // Serializd keeps half stars as 1–10; if every rating is 5 or under with halves, it's out of 5.
+    const rs = [...all.values()].map((r) => Number(first(r.rating, r.score))).filter((x) => x > 0);
+    const outOf5 = rs.length > 0 && Math.max(...rs) <= 5 && rs.some((x) => x % 1 !== 0);
+    const rate = (v) => (v == null || v === '' || Number(v) <= 0 ? '' : Number(v) * (outOf5 ? 2 : 1));
+
+    const names = {}, years = {}, numbers = {}; // show → name, year; season id → number
+    for (const [id, e] of Object.entries(job.lists)) {
+      names[id] = e.name;
+      years[id] = e.year;
+    }
+    const seasons = {}; // show → season id → its logs and list
+    const slot = (show, sid) => ((seasons[show] ??= {})[sid] ??= { logs: [], status: '' });
+    const wholeShow = {}; // show → ratings of the show itself
+
+    for (const [id, r] of all) {
+      const show = String(first(r.showId, r.show_id, r.show?.id));
+      names[show] = names[show] || first(r.showName, r.show_name, r.show?.name) || '';
+      years[show] = years[show] || (String(first(r.showPremiereDate, r.premiereDate) || '').match(/\d{4}/) || [''])[0];
+      for (const x of r.showSeasons || []) if (x && x.id != null) numbers[String(x.id)] = first(x.seasonNumber, x.season_number);
+      const seasonId = Number(first(r.seasonId, r.season_id, r.season?.id)) > 0 ? first(r.seasonId, r.season_id, r.season?.id) : null;
+      const log = {
+        logged: inDiary.has(id) || !!first(r.isLog, r.is_log),
+        watched: day(first(r.backdate, r.watchedDate, r.dateWatched, r.date_watched)),
+        rated: day(first(r.dateAdded, r.date_added, r.createdAt, r.created_at)),
+        updated: day(first(r.dateUpdated, r.date_updated, r.updatedAt, r.updated_at, r.lastUpdated, r.dateEdited, r.editedAt)),
+        rating: rate(first(r.rating, r.score)),
         review: first(r.reviewText, r.review_text, r.review, r.text) || '',
         episode: first(r.episodeNumber, r.episode_number, r.episode?.episodeNumber),
-        rewatch: !!first(r.isRewatch, r.is_rewatch, r.rewatch),
-        name: first(r.showName, r.show_name, r.show?.name) || '',
-      });
+        liked: !!first(r.like, r.liked, r.isLiked),
+      };
+      if (seasonId == null) (wholeShow[show] ??= []).push(log);
+      else slot(show, String(seasonId)).logs.push(log);
     }
-
-    const rows = [];
-    const statusOf = (id) => {
-      const st = job.lists[id]?.statuses || [];
-      return STATUS_ORDER.find((s) => st.includes(s)) || '';
-    };
-    const withSeasons = new Set();
-    // The latest season you logged, per show: "still watching" means that one.
-    const latestSeason = {};
-    for (const g of Object.values(groups)) {
-      if (g.season != null) latestSeason[g.showId] = Math.max(latestSeason[g.showId] ?? -1, Number(g.season));
-    }
-    for (const g of Object.values(groups)) {
-      const info = showInfo(g.showId);
-      const logs = g.logs.filter((l) => l.date).sort((a, b) => a.date.localeCompare(b.date));
-      const whole = g.logs.filter((l) => l.episode == null); // season or show reviews, not single episodes
-      const eps = new Set(g.logs.filter((l) => l.episode != null).map((l) => Number(l.episode)));
-      let status = statusOf(g.showId);
-      if (g.season != null) {
-        withSeasons.add(g.showId);
-        if (status === 'Watching' && Number(g.season) < latestSeason[g.showId]) status = 'Watched';
-        if (!status) status = whole.length ? 'Watched' : 'Watching';
-        const total = info.seasons.find((s) => String(s.n) === String(g.season))?.eps;
-        if (status === 'Watching' && total && eps.size >= total) status = 'Watched';
-      } else if (!status) {
-        status = 'Watched';
-      }
-      const rated = [...whole].reverse().find((l) => l.rating != null && Number(l.rating) > 0);
-      const reviewed = [...whole].reverse().find((l) => l.review);
-      rows.push({
-        Title: info.name || g.logs.find((l) => l.name)?.name || job.lists[g.showId]?.name || `Serializd show ${g.showId}`,
-        Year: info.year,
-        Season: g.season ?? '',
-        Status: status,
-        'Rating out of 10': rate(rated?.rating),
-        Started: logs[0]?.date || '',
-        Finished: status === 'Watched' ? logs[logs.length - 1]?.date || '' : '',
-        'Episodes watched': eps.size || '',
-        Rewatches: g.logs.filter((l) => l.rewatch && l.episode == null).length || '',
-        Review: reviewed?.review || '',
-        'TMDB ID': info.tmdb ?? g.showId,
-        'Serializd ID': g.showId,
-      });
-    }
-    // Shows on a list: a row for each season marked there that has no diary entry,
-    // or one row for the show when the list doesn't say which seasons.
-    for (const [id, e] of Object.entries(job.lists)) {
-      const info = showInfo(id);
-      const row = (season, status) => rows.push({
-        Title: info.name || e.name || `Serializd show ${id}`,
-        Year: info.year,
-        Season: season,
-        Status: status,
-        'TMDB ID': info.tmdb ?? id,
-        'Serializd ID': id,
-        'Date added': e.added,
-      });
-      const done = new Set(Object.values(groups).filter((g) => g.showId === String(id)).map((g) => String(g.season ?? '')));
-      let any = done.size > 0;
-      for (const status of STATUS_ORDER) {
+    for (const [show, e] of Object.entries(job.lists)) {
+      for (const status of ['Watched', 'Watchlist']) {
         for (const sid of e.seasons[status] || []) {
-          const n = info.seasons.find((x) => x.id === sid)?.n;
-          if (n == null || done.has(String(n))) continue;
-          done.add(String(n));
-          any = true;
-          row(n, status);
+          const x = slot(show, sid);
+          x.status = x.status || status;
         }
       }
-      if (!any) row('', statusOf(id));
     }
-    rows.sort((a, b) => a.Title.localeCompare(b.Title) || String(a.Season).localeCompare(String(b.Season), undefined, { numeric: true }));
+
+    const latest = (l, f) => [...l].sort((a, b) => (a.watched || a.rated).localeCompare(b.watched || b.rated)).reverse().map(f).find((x) => x !== '' && x != null) ?? '';
+    const rows = [];
+    const row = (show, x) => {
+      const r = { 'Whole show rating': latest(wholeShow[show] || [], (l) => l.rating), Title: names[show] || `Serializd show ${show}`, Year: years[show] || '', 'TMDB ID': show, 'Serializd ID': show, ...x };
+      for (const [status, col] of Object.entries(LIST_DATES)) r[col] = job.lists[show]?.added[status] || '';
+      rows.push(r);
+    };
+    for (const show of new Set([...Object.keys(job.lists), ...Object.keys(seasons), ...Object.keys(wholeShow)])) {
+      const mine = Object.entries(seasons[show] || {});
+      const whole = wholeShow[show] || [];
+      let watchingRow = false;
+      for (const [sid, x] of mine) {
+        const season = x.logs.filter((l) => l.episode == null);
+        const eps = x.logs.filter((l) => l.episode != null);
+        // Watched when it's on that list or logged as a whole; only episodes logged means part-way.
+        const status = x.status === 'Watched' || season.length ? 'Watched' : eps.length ? 'Watching' : x.status;
+        if (status === 'Watching') watchingRow = true;
+        const logs = season.filter((l) => l.logged && l.watched).map((l) => l.watched).sort();
+        const epDays = eps.map((l) => l.watched || l.rated).filter(Boolean).sort();
+        const end = logs[logs.length - 1] || (status === 'Watched' ? epDays[epDays.length - 1] : '') || '';
+        const before = logs[logs.length - 2] || '';
+        const begin = epDays.find((d) => d > before && (!end || d <= end)) || end;
+        const review = [latest(season, (l) => l.review), eps.filter((l) => l.rating !== '' || l.review).sort((a, b) => a.episode - b.episode).map((l) => `Episode ${l.episode}: ${[l.rating === '' ? '' : `${l.rating}/10`, l.review].filter(Boolean).join(' ')}`).join('\n')].filter(Boolean).join('\n');
+        row(show, {
+          Season: numbers[sid] ?? '',
+          Status: status,
+          'Rating out of 10': latest(season, (l) => l.rating),
+          Liked: x.logs.some((l) => l.liked && l.episode == null) || (mine.length === 1 && whole.some((l) => l.liked)) ? 'yes' : '',
+          Started: begin,
+          Finished: end,
+          'Earlier watches': logs.slice(0, -1).join('; '),
+          'Episodes watched': new Set(eps.map((l) => Number(l.episode))).size || '',
+          Review: review || (mine.length === 1 ? latest(whole, (l) => l.review) : ''),
+          'Review date': latest(season.filter((l) => !l.logged), (l) => l.watched),
+          'Date rated': latest(season, (l) => l.rated),
+          'Date updated': latest(season, (l) => l.updated),
+          'TMDB season ID': sid,
+        });
+      }
+      // Watching, Paused and Dropped are kept for the whole show: Vesper puts them
+      // on the first season that isn't watched ("next").
+      const now = ['Watching', 'Paused', 'Dropped'].find((x) => job.lists[show]?.statuses.includes(x));
+      if (now && !watchingRow) row(show, { Season: 'next', Status: now });
+      else if (!mine.length) row(show, { Season: 1, Status: 'Watched', Review: latest(whole, (l) => l.review), Liked: whole.some((l) => l.liked) ? 'yes' : '', 'Date rated': latest(whole, (l) => l.rated) });
+    }
+    rows.sort((a, b) => a.Title.localeCompare(b.Title) || String(a['TMDB ID']).localeCompare(String(b['TMDB ID'])) || String(a.Season).localeCompare(String(b.Season), undefined, { numeric: true }) || Number(a['TMDB season ID'] || 0) - Number(b['TMDB season ID'] || 0));
     return rows;
   }
 
   function csv(rows) {
-    const cols = ['Title', 'Year', 'Season', 'Status', 'Rating out of 10', 'Started', 'Finished', 'Episodes watched', 'Rewatches', 'Review', 'TMDB ID', 'Serializd ID', 'Date added'];
     const q = (v) => {
       const s = v == null ? '' : String(v);
       return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };
-    return '\ufeff' + [cols.join(','), ...rows.map((r) => cols.map((c) => q(r[c])).join(','))].join('\r\n') + '\r\n';
+    return '\ufeff' + [COLS.join(','), ...rows.map((r) => COLS.map((c) => q(r[c])).join(','))].join('\r\n') + '\r\n';
   }
 
   function download(name, text, type) {
@@ -581,10 +591,12 @@
     const base = `serializd-${job.user.replace(/[^\w.-]+/g, '_')}-${stamp}`;
     download(`${base}.csv`, csv(rows), 'text/csv');
     setTimeout(() => download(`${base}-raw.json`, JSON.stringify(job.raw, null, 1), 'application/json'), 600);
-    const seasons = rows.filter((r) => r.Season !== '').length;
-    els.saved.textContent = `Saved ${base}.csv (${rows.length} rows: ${seasons} seasons, ${rows.length - seasons} shows) and ${base}-raw.json to your downloads. In Vesper: Import → Bring everything over → Serializd → Choose files…, and pick the .csv.`;
+    const n = (st) => rows.filter((r) => r.Status === st).length;
+    const shows = new Set(rows.filter((r) => r['Whole show rating'] !== '').map((r) => r['TMDB ID'])).size;
+    const rated = rows.filter((r) => r['Rating out of 10'] !== '' && r['Rating out of 10'] != null).length;
+    els.saved.textContent = `Saved ${base}.csv (${n('Watched')} watched seasons, ${n('Watchlist')} on your watchlist, ${n('Watching')} watching, ${n('Paused')} paused, ${n('Dropped')} dropped; ${rated} seasons rated, ${shows} whole shows rated) and ${base}-raw.json to your downloads. In Vesper: Import → Bring everything over → Serializd → Choose files…, and pick the .csv.`;
     if (job.missing.length) {
-      els.saved.textContent += ` Not included, because Serializd's address for them wasn't found: ${job.missing.join(', ')}. Open each of those under Shows on your profile, then export again.`;
+      els.saved.textContent += ` Not included, because Serializd's address for them wasn't found: ${job.missing.join(', ')}. Open each of those on your profile, then export again.`;
       els.report.style.display = '';
     }
     els.again.style.display = '';
@@ -602,4 +614,5 @@
     if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('Export to Vesper', () => openPanel());
   }
   if (location.search.includes('vesper-export=1')) openPanel();
+  resume();
 })();
