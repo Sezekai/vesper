@@ -1,3 +1,7 @@
+Vesper 1.7.3
+
+- **The Serializd exporter now works in Tampermonkey**, because Firefox won't keep an unsigned add-on. Install it from https://raw.githubusercontent.com/Sezekai/vesper/main/extensions/serializd-export/serializd-export.user.js (Tampermonkey offers to install it). On serializd.com, click **Export to Vesper** in the bottom-right corner, or use Tampermonkey's menu. It's also attached to this release as serializd-export.user.js.
+
 Vesper 1.7.2
 
 - **Backloggd imports read the export extension's files.** Pick the .json, the .csv, or both. With both, the .json is used first because it says more, and the .csv fills any gaps.

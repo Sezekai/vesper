@@ -401,8 +401,16 @@
     els.again.style.display = '';
   }
 
-  browser.runtime.onMessage.addListener((m) => {
-    if (m && m.cmd === 'open') openPanel();
-  });
+  if (typeof GM_info === 'undefined' && typeof browser !== 'undefined' && browser.runtime && browser.runtime.onMessage) {
+    // The Firefox add-on: its toolbar button opens the panel.
+    browser.runtime.onMessage.addListener((m) => {
+      if (m && m.cmd === 'open') openPanel();
+    });
+  } else {
+    // The Tampermonkey script: a small button in the corner, and the Tampermonkey menu.
+    const fab = el('button', { class: 'vx-fab', title: 'Export your Serializd to Vesper', onclick: () => openPanel() }, 'Export to Vesper');
+    document.body.append(fab);
+    if (typeof GM_registerMenuCommand === 'function') GM_registerMenuCommand('Export to Vesper', () => openPanel());
+  }
   if (location.search.includes('vesper-export=1')) openPanel();
 })();

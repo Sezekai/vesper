@@ -183,12 +183,15 @@ jobs:
           path: out
           merge-multiple: true
 
-      - name: Package the Firefox extensions
+      - name: Package the Firefox extensions and userscripts
         run: |
+          python3 tools/build_userscript.py
+          git diff --exit-code -- extensions || { echo "::error::Run tools/build_userscript.py and commit the userscript"; exit 1; }
+          cp extensions/*/*.user.js out/
           for d in extensions/*/; do
             n=$(basename "$d")
             ver=$(python3 -c "import json;print(json.load(open('$d/manifest.json'))['version'])")
-            (cd "$d" && zip -qr -X "$GITHUB_WORKSPACE/out/Vesper-$n-firefox-$ver.xpi" .)
+            (cd "$d" && zip -qr -X "$GITHUB_WORKSPACE/out/Vesper-$n-firefox-$ver.xpi" . -x '*.user.js' 'README.md')
           done
           ls -la out
 

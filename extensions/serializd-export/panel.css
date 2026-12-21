@@ -32,3 +32,10 @@
 .vx-saved { margin-top: 8px; color: #b4e36c; }
 .vx-saved:empty { display: none; }
 .vx-panel > .vx-btn { margin-top: 8px; }
+
+.vx-fab {
+  position: fixed; right: 16px; bottom: 16px; z-index: 2147483646; padding: 7px 12px; border-radius: 999px;
+  border: 1px solid #2c332e; background: #141816; color: #b4e36c; cursor: pointer; opacity: .85;
+  font: 600 12px/1 system-ui, -apple-system, "Segoe UI", sans-serif; box-shadow: 0 4px 16px rgba(0, 0, 0, .4);
+}
+.vx-fab:hover { opacity: 1; }
