@@ -90,7 +90,7 @@ Related titles (sequels, prequels, other seasons, side stories, adaptations, oth
 
 ## Importing everything from other sites
 
-Import → **Bring everything over** copies your whole IMDb, Letterboxd, Serializd, Backloggd or AniList history once. Nothing stays linked afterwards. Export your data from the site (IMDb: ratings, check-ins and watchlist CSVs; Letterboxd: the export .zip; Serializd and Backloggd: their CSV or JSON exports), choose the files, and check what will be added or changed before you press Import. AniList just needs your username. Titles you added or left out are remembered for each site, so the next import from that site skips them. Settings → Data → Imports from other sites can forget them.
+Import → **Bring everything over** copies your whole IMDb, Letterboxd, Serializd, Backloggd or AniList history once. Nothing stays linked afterwards. Export your data from the site (IMDb: ratings, check-ins and watchlist CSVs; Letterboxd: the export .zip; Serializd: the file from the Firefox exporter in extensions/serializd-export, released as Vesper-serializd-export-firefox-*.xpi; Backloggd: a CSV or JSON export), choose the files, and check what will be added or changed before you press Import. AniList just needs your username. Titles you added or left out are remembered for each site, so the next import from that site skips them. Settings → Data → Imports from other sites can forget them.
 
 ## Tracking and For you
 

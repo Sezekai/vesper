@@ -74,4 +74,17 @@ void main() {
     expect(bg.entries.firstWhere((e) => e.name == 'Hades II').status, S.progress);
     expect(bg.entries.firstWhere((e) => e.name == 'Silksong').status, S.planned);
   });
+
+  test('Serializd: the file the Firefox exporter saves', () async {
+    final s = file('serializd-sam-2026-12-21.csv', '\uFEFFTitle,Year,Season,Status,Rating out of 10,Started,Finished,Episodes watched,Rewatches,Review,TMDB ID,Serializd ID,Date added\r\nBreaking Bad,2008,1,Watched,9,2024-02-10,2024-02-10,,,Great season,1396,1396,\r\nBreaking Bad,2008,2,Watching,,2024-03-01,,2,,,1396,1396,\r\nSeverance,2022,1,Watched,7,2023-05-02,2023-05-02,,,,95396,95396,\r\nStranger Things,2016,,Watchlist,,,,,,,66732,66732,2024-01-01\r\n');
+    file('serializd-sam-2026-12-21-raw.json', '{"diary": [{"showName": "Ignored"}]}');
+    final b = await readSiteFiles('serializd', [s, '${dir.path}/serializd-sam-2026-12-21-raw.json']);
+    expect(b.entries.length, 4);
+    final s1 = b.entries.firstWhere((e) => e.name == 'Breaking Bad' && e.season == 1);
+    expect((s1.status, s1.rating, s1.start, s1.end, s1.ref, s1.note), (S.completed, 9, '2024-02-10', '2024-02-10', 'tmdb:tv:1396', 'Great season'));
+    final s2 = b.entries.firstWhere((e) => e.name == 'Breaking Bad' && e.season == 2);
+    expect((s2.status, s2.start, s2.end, s2.progress), (S.progress, '2024-03-01', null, 2));
+    expect(b.entries.firstWhere((e) => e.name == 'Severance').rating, 7, reason: 'out of 10 stays out of 10, even when every rating is 5 or under');
+    expect(b.entries.firstWhere((e) => e.name == 'Stranger Things').status, S.planned);
+  });
 }

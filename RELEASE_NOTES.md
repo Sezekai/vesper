@@ -1,3 +1,12 @@
+Vesper 1.7.1
+
+- **Serializd export (a Firefox extension).** Serializd has no export, so the release now comes with `Vesper-serializd-export-firefox-1.0.0.xpi`.
+  - Load it in Firefox from about:debugging → This Firefox → Load Temporary Add-on.
+  - On serializd.com, click its toolbar button and press Export. It shows a progress bar, a percentage, the time gone and the time left.
+  - It saves a .csv with every season you logged (start and finish dates, rating, review, episodes watched, rewatches) and every show on your Watched, Watching, Watchlist, Paused and Dropped lists.
+  - Import that file in Vesper under Serializd.
+- Serializd imports: a "Rating out of 10" column stays out of 10, a "Rewatches" column counts as rewatches, and the exporter's -raw.json file is skipped if you pick it too.
+
 Vesper 1.7.0
 
 - **Bring everything over from IMDb, Letterboxd, Serializd, Backloggd and AniList.** Import → Bring everything over. Choose the export files (or the .zip) from each site, or type your AniList username. It's a one-off copy: nothing stays linked or syncs afterwards.

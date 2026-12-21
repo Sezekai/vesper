@@ -149,6 +149,8 @@ Future<SiteBatch> readSiteFiles(String site, List<String> paths) async {
   }
   final out = <String, SiteEntry>{};
   for (final (name, text) in files) {
+    // The Serializd exporter's untouched copy of what the site sent: kept for checking, not imported.
+    if (RegExp(r'-raw\.json$', caseSensitive: false).hasMatch(name)) continue;
     final rows = name.toLowerCase().endsWith('.json') ? _jsonRows(text) : parseCsv(text);
     if (rows.length < 2) continue;
     switch (site) {
@@ -299,7 +301,8 @@ void _genericFile(String site, String file, List<List<String>> rows, Map<String,
   if (ni < 0) return;
   final yi = c.of(['year', 'release year', 'first air year', 'release date', 'released', 'first air date']);
   final si = c.of(['status', 'list', 'shelf', 'state', 'category', 'type']);
-  final ri = c.of(['rating', 'your rating', 'score', 'stars', 'my rating']);
+  final ri = c.of(['rating', 'your rating', 'score', 'stars', 'my rating', 'rating out of 10', 'rating out of 5']);
+  final rw = c.of(['rewatches', 'rewatch count', 'replays', 'times rewatched']);
   final st0 = c.of(['started', 'start date', 'date started', 'started at', 'start', 'started on']);
   final en = c.of(['finished', 'finish date', 'date finished', 'completed', 'completed at', 'finished at', 'finished on', 'completed on', 'end date', 'watched date', 'date watched', 'watched at', 'watched on', 'played on', 'date']);
   final se = c.of(['season', 'season number', 'season_number']);
@@ -310,7 +313,12 @@ void _genericFile(String site, String file, List<List<String>> rows, Map<String,
   final pr = c.of(['progress', 'episodes watched', 'hours played', 'hours']);
   // Stars out of 5 (as Backloggd and Serializd show them) unless the file goes higher.
   final ratings = [for (final r in rows.skip(1)) double.tryParse(_at(r, ri))].whereType<double>();
-  final ratingScale = ratings.isNotEmpty && ratings.every((v) => v <= 5) ? 5 : 0;
+  final named = ri >= 0 ? c.h[ri] : '';
+  final ratingScale = named.contains('out of 10')
+      ? 10
+      : named.contains('out of 5') || (ratings.isNotEmpty && ratings.every((v) => v <= 5))
+          ? 5
+          : 0;
   final isGame = site == 'backloggd';
   for (final r in rows.skip(1)) {
     final n = _at(r, ni);
@@ -348,6 +356,10 @@ void _genericFile(String site, String file, List<List<String>> rows, Map<String,
     final prog = int.tryParse(RegExp(r'\d+').firstMatch(_at(r, pr))?.group(0) ?? '');
     if (prog != null) e.progress = prog;
     if (pi >= 0 && _at(r, pi).isNotEmpty) e.platform = _at(r, pi);
+    final again = int.tryParse(_at(r, rw)) ?? 0;
+    for (var n = e.runs.length; n < again; n++) {
+      e.runs.add(Run());
+    }
   }
 }
 

@@ -1,0 +1,34 @@
+.vx-panel {
+  position: fixed; right: 20px; bottom: 20px; z-index: 2147483647; width: 380px; box-sizing: border-box;
+  padding: 16px 18px; border-radius: 14px; border: 1px solid #2c332e;
+  background: #141816; color: #e8ece9; box-shadow: 0 12px 40px rgba(0, 0, 0, .55);
+  font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.vx-panel * { box-sizing: border-box; font: inherit; }
+.vx-head { display: flex; align-items: center; margin-bottom: 10px; }
+.vx-title { flex: 1; font-weight: 700; font-size: 15px; }
+.vx-x { background: none; border: 0; color: #8b958e; font-size: 20px; cursor: pointer; line-height: 1; padding: 0 4px; }
+.vx-x:hover { color: #e8ece9; }
+.vx-label { display: block; color: #8b958e; font-size: 12px; }
+.vx-label input {
+  display: block; width: 100%; margin-top: 4px; padding: 7px 10px; border-radius: 8px;
+  border: 1px solid #2c332e; background: #0d100e; color: #e8ece9; outline: none;
+}
+.vx-label input:focus { border-color: #b4e36c; }
+.vx-row { display: flex; gap: 8px; margin: 12px 0; }
+.vx-btn {
+  padding: 7px 14px; border-radius: 8px; border: 1px solid #2c332e; background: #1d221f; color: #e8ece9;
+  cursor: pointer; font-weight: 600;
+}
+.vx-btn:hover { background: #252b27; }
+.vx-primary { background: #b4e36c; border-color: #b4e36c; color: #11150f; }
+.vx-primary:hover { background: #c4ec85; }
+.vx-progress { margin: 4px 0 8px; }
+.vx-track { height: 8px; border-radius: 4px; background: #232925; overflow: hidden; }
+.vx-fill { height: 100%; width: 0; border-radius: 4px; background: linear-gradient(90deg, #6fd3a8, #b4e36c); transition: width .25s; }
+.vx-nums { display: flex; justify-content: space-between; margin-top: 4px; color: #8b958e; font-size: 12px; font-variant-numeric: tabular-nums; }
+.vx-step { color: #e8ece9; }
+.vx-counts { margin-top: 4px; color: #8b958e; font-size: 12px; }
+.vx-saved { margin-top: 8px; color: #b4e36c; }
+.vx-saved:empty { display: none; }
+.vx-panel > .vx-btn { margin-top: 8px; }
