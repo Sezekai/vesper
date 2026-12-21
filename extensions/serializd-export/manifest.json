@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Serializd export for Vesper",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Saves everything from your Serializd account (diary, ratings, reviews, watched, watching, watchlist, paused and dropped) as a file Vesper can import.",
   "icons": {
     "16": "icons/icon-16.png",
@@ -10,7 +10,7 @@
     "96": "icons/icon-96.png",
     "128": "icons/icon-128.png"
   },
-  "permissions": ["*://*.serializd.com/*", "*://serializd.com/*", "tabs"],
+  "permissions": ["*://*.serializd.com/*", "*://serializd.com/*", "https://serializddesktop.onrender.com/*", "tabs"],
   "background": { "scripts": ["background.js"] },
   "browser_action": {
     "default_title": "Export Serializd for Vesper",

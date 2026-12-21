@@ -19,6 +19,9 @@ header = f"""// ==UserScript==
 // @icon         https://raw.githubusercontent.com/Sezekai/vesper/main/extensions/serializd-export/icons/icon-48.png
 // @grant        GM_registerMenuCommand
 // @grant        GM_addStyle
+// @grant        GM_xmlhttpRequest
+// @connect      serializddesktop.onrender.com
+// @connect      serializd.com
 // @run-at       document-idle
 // @downloadURL  https://raw.githubusercontent.com/Sezekai/vesper/main/extensions/serializd-export/serializd-export.user.js
 // @updateURL    https://raw.githubusercontent.com/Sezekai/vesper/main/extensions/serializd-export/serializd-export.user.js

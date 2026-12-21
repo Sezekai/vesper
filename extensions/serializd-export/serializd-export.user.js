@@ -1,13 +1,16 @@
 // ==UserScript==
 // @name         Serializd export for Vesper
 // @namespace    https://github.com/Sezekai/vesper
-// @version      1.2.0
+// @version      1.3.0
 // @description  Saves everything from your Serializd account (diary, ratings, reviews, watched, watching, watchlist, paused and dropped) as a file Vesper can import.
 // @match        https://www.serializd.com/*
 // @match        https://serializd.com/*
 // @icon         https://raw.githubusercontent.com/Sezekai/vesper/main/extensions/serializd-export/icons/icon-48.png
 // @grant        GM_registerMenuCommand
 // @grant        GM_addStyle
+// @grant        GM_xmlhttpRequest
+// @connect      serializddesktop.onrender.com
+// @connect      serializd.com
 // @run-at       document-idle
 // @downloadURL  https://raw.githubusercontent.com/Sezekai/vesper/main/extensions/serializd-export/serializd-export.user.js
 // @updateURL    https://raw.githubusercontent.com/Sezekai/vesper/main/extensions/serializd-export/serializd-export.user.js
@@ -211,34 +214,96 @@ GM_addStyle(".vx-panel {\n  position: fixed; right: 20px; bottom: 20px; z-index:
   }
 
   // ------------------------------------------------------------------ API
-  async function api(path) {
-    const url = /^https?:/.test(path) ? path : `${location.origin}/api/${path}`;
-    for (let attempt = 0; attempt < 5; attempt++) {
-      if (job.stopped) throw new Error('stopped');
-      job.requests++;
-      let res;
-      try {
-        res = await pageFetch(url, { headers: HEADERS, credentials: 'include' });
-      } catch (e) {
-        await sleep(1500 * (attempt + 1));
-        continue;
-      }
-      if (res.status === 429 || res.status >= 500) {
-        els.step.textContent = `Serializd asked to slow down; waiting ${3 * (attempt + 1)} s…`;
-        await sleep(3000 * (attempt + 1));
-        continue;
-      }
-      if (!res.ok || !(res.headers.get('content-type') || '').includes('json')) {
-        job.tried.push(`${res.status} ${url}`);
-        // Not there (or not allowed): the caller tries its next pattern.
-        if ([400, 401, 403, 404, 405, 410].includes(res.status) || res.ok) return null;
-        throw new Error(`${res.status} for ${url}`);
-      }
-      await sleep(120); // be gentle with the site
-      return res.json();
+  // Serializd's pages are on serializd.com but their data comes from another server.
+  const API_BASE = 'https://serializddesktop.onrender.com/api';
+  // The server the site itself was last seen using, else the known one.
+  function apiBase(user) {
+    for (const u of seenUrls()) {
+      if (!template(u, user)) continue;
+      const m = u.match(/^(https?:\/\/[^/]+.*?\/api)\//);
+      if (m) return m[1];
     }
-    job.tried.push(`no answer ${url}`);
+    return API_BASE;
+  }
+
+  // Ways to ask, best first. A page isn't allowed to read another server's answer
+  // unless that server agrees; Tampermonkey's own request doesn't have that limit.
+  const WAYS = [];
+  if (typeof GM_xmlhttpRequest === 'function') {
+    WAYS.push(['tampermonkey', (url) => new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        method: 'GET', url, headers: HEADERS, timeout: 60000,
+        onload: (r) => resolve({ status: r.status, text: r.responseText }),
+        onerror: (r) => reject(new Error((r && r.error) || 'network error')),
+        ontimeout: () => reject(new Error('timed out')),
+      });
+    })]);
+  }
+  const viaFetch = (credentials) => async (url) => {
+    const r = await pageFetch(url, { headers: HEADERS, credentials });
+    return { status: r.status, text: await r.text() };
+  };
+  WAYS.push(['page', viaFetch('omit')], ['page, signed in', viaFetch('include')]);
+
+  // One address. The JSON it gave, or null when it isn't there or isn't allowed.
+  async function api(path) {
+    const url = /^https?:/.test(path) ? path : `${job.base}/${path}`;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      let busy = false, answered = false;
+      for (const way of [...WAYS].sort((x, y) => (y[0] === job.way) - (x[0] === job.way))) {
+        if (job.stopped) throw new Error('stopped');
+        job.requests++;
+        let res;
+        try {
+          res = await way[1](url);
+        } catch (e) {
+          job.tried.push(`${way[0]}: ${e.message} ${url}`);
+          continue;
+        }
+        if (res.status >= 200 && res.status < 300) {
+          let j;
+          try {
+            j = JSON.parse(res.text);
+          } catch (e) {
+            job.tried.push(`${way[0]}: ${res.status}, not JSON ${url}`);
+            answered = true;
+            continue;
+          }
+          job.way = way[0];
+          await sleep(120); // be gentle with the site
+          return j;
+        }
+        job.tried.push(`${way[0]}: ${res.status} ${url}`);
+        if (res.status === 429 || res.status >= 500) {
+          busy = true;
+          break;
+        }
+        answered = true;
+        if (res.status !== 401 && res.status !== 403) return null; // not there
+      }
+      if (answered && !busy) return null;
+      if (attempt < 2) {
+        els.step.textContent = `Serializd isn't answering; trying again in ${3 * (attempt + 1)} s…`;
+        await sleep(3000 * (attempt + 1));
+      }
+    }
     throw new Error(`no answer for ${url}`);
+  }
+
+  // Tries each pattern until one gives results; null when none do.
+  async function readList(patterns, label, onItems) {
+    const u = encodeURIComponent(job.user);
+    for (const t of patterns) {
+      const before = job.done;
+      try {
+        const raw = await allPages((n) => t.replace('{u}', u).replace('{n}', n), label, onItems);
+        if (raw != null) return raw;
+      } catch (e) {
+        // Stopped, or it broke part-way: don't start over with another pattern.
+        if (e.message === 'stopped' || job.done > before) throw e;
+      }
+    }
+    return null;
   }
 
   // The list in a page of results, wherever it is.
@@ -268,12 +333,16 @@ GM_addStyle(".vx-panel {\n  position: fixed; right: 20px; bottom: 20px; z-index:
 
   // Reads every page of one paged list. `pathFor(n)` gives the path of page n.
   async function allPages(pathFor, label, onItems) {
-    let n = 1, total = null, raw = [];
+    let n = 1, total = null, raw = [], last = '';
     for (;;) {
       const j = await api(pathFor(n));
       if (j == null) return n === 1 ? null : raw;
-      raw.push(j);
       const got = items(j);
+      // A list without pages gives the same answer every time.
+      const same = JSON.stringify(got);
+      if (n > 1 && same === last) return raw;
+      last = same;
+      raw.push(j);
       onItems(got);
       total = pages(j) ?? total;
       if (total != null) job.known[label] = total;
@@ -299,7 +368,7 @@ GM_addStyle(".vx-panel {\n  position: fixed; right: 20px; bottom: 20px; z-index:
     els.report.style.display = 'none';
     els.saved.textContent = '';
     job = {
-      user, t0: Date.now(), stopped: false, requests: 0, failed: 0, done: 0, tried: [],
+      user, t0: Date.now(), stopped: false, requests: 0, failed: 0, done: 0, tried: [], missing: [], base: apiBase(user), way: null,
       known: {}, // label → pages
       showsToLook: 0,
       diary: [], lists: {}, shows: {}, raw: { user, exported: new Date().toISOString(), diary: [], lists: {}, shows: {} },
@@ -309,39 +378,33 @@ GM_addStyle(".vx-panel {\n  position: fixed; right: 20px; bottom: 20px; z-index:
         return listPages + this.showsToLook;
       },
     };
-    const u = encodeURIComponent(user);
     try {
       // The diary: every log and review, with dates and ratings.
-      let d = null;
-      const diaryPaths = [
+      const d = await readList([
         ...learned(user, ['diary']),
-        ...['user/{u}/diary?page={n}', 'user/{u}/diary/{n}', 'user/{u}/diarypage/{n}', 'user/{u}/diary_page/{n}', 'user/{u}/diarypage_v2/{n}', 'user/{u}/reviews?page={n}', 'user/{u}/reviewspage/{n}'],
-      ];
-      for (const t of diaryPaths) {
-        d = await allPages((n) => t.replace('{u}', u).replace('{n}', n), 'Diary', (got) => job.diary.push(...got));
-        if (d != null) break;
-      }
+        'user/{u}/diary?page={n}&include_target=ALL',
+        'user/{u}/diary?page={n}',
+      ], 'Diary', (got) => job.diary.push(...got));
       if (d == null) throw new Error('NODIARY');
       job.raw.diary = d;
 
       // The lists: watched, watching, watchlist, paused, dropped.
       for (const [label, status, paths] of LISTS) {
-        let raw = null;
         const words = { Watched: [['watched'], ['currently']], 'Currently watching': [['currently', 'watching_page', 'watchingpage'], []], Watchlist: [['watchlist'], []], Paused: [['pause'], []], Dropped: [['drop'], []] }[label];
-        for (const p of [...learned(user, words[0], words[1]), ...paths.map((x) => `user/{u}/${x}`)]) {
-          raw = await allPages((n) => p.replace('{u}', u).replace('{n}', n), label, (got) => {
+        const raw = await readList([...learned(user, words[0], words[1]), ...paths.map((x) => `user/{u}/${x}`)], label, (got) => {
             for (const it of got) {
               const id = first(it.showId, it.show_id, it.show?.id, it.id);
               if (id == null) continue;
-              const e = (job.lists[id] ??= { statuses: [], added: '', name: '', item: it });
+              const e = (job.lists[id] ??= { statuses: [], added: '', name: '', item: it, seasons: {} });
+              const ss = first(it.seasonIds, it.season_ids, it.watchedSeasonIds, it.seasons);
+              if (Array.isArray(ss)) e.seasons[status] = [...(e.seasons[status] || []), ...ss.map((x) => String(x && typeof x === 'object' ? first(x.id, x.seasonId, x.season_id) : x))];
               e.statuses.push(status);
               e.added = e.added || day(first(it.dateAdded, it.date_added, it.createdAt, it.created_at));
               e.name = e.name || first(it.showName, it.show_name, it.show?.name, it.name, it.title) || '';
             }
-          });
-          if (raw != null) break;
-        }
+        });
         if (raw == null) {
+          job.missing.push(label);
           job.known[label] = 1;
           job.done++;
         }
@@ -421,6 +484,11 @@ GM_addStyle(".vx-panel {\n  position: fixed; right: 20px; bottom: 20px; z-index:
       const info = showInfo(showId);
       const seasonId = first(r.seasonId, r.season_id, r.season?.id);
       let season = first(r.seasonNumber, r.season_number, r.season?.seasonNumber);
+      if (season == null) {
+        // "Season 2", when the entry only has the season's name.
+        const m = String(first(r.seasonName, r.season_name, r.season?.name) || '').match(/^\s*season\s+(\d+)/i);
+        if (m) season = Number(m[1]);
+      }
       if (season == null && seasonId != null) season = info.seasons.find((s) => s.id === String(seasonId))?.n;
       const key = `${showId}|${season ?? ''}`;
       const g = (groups[key] ??= { showId, season, logs: [] });
@@ -477,25 +545,31 @@ GM_addStyle(".vx-panel {\n  position: fixed; right: 20px; bottom: 20px; z-index:
         'Serializd ID': g.showId,
       });
     }
-    // Shows that are only on a list (no diary entry).
+    // Shows on a list: a row for each season marked there that has no diary entry,
+    // or one row for the show when the list doesn't say which seasons.
     for (const [id, e] of Object.entries(job.lists)) {
-      if (Object.values(groups).some((g) => g.showId === String(id))) continue;
       const info = showInfo(id);
-      rows.push({
+      const row = (season, status) => rows.push({
         Title: info.name || e.name || `Serializd show ${id}`,
         Year: info.year,
-        Season: '',
-        Status: statusOf(id),
-        'Rating out of 10': '',
-        Started: '',
-        Finished: '',
-        'Episodes watched': '',
-        Rewatches: '',
-        Review: '',
+        Season: season,
+        Status: status,
         'TMDB ID': info.tmdb ?? id,
         'Serializd ID': id,
         'Date added': e.added,
       });
+      const done = new Set(Object.values(groups).filter((g) => g.showId === String(id)).map((g) => String(g.season ?? '')));
+      let any = done.size > 0;
+      for (const status of STATUS_ORDER) {
+        for (const sid of e.seasons[status] || []) {
+          const n = info.seasons.find((x) => x.id === sid)?.n;
+          if (n == null || done.has(String(n))) continue;
+          done.add(String(n));
+          any = true;
+          row(n, status);
+        }
+      }
+      if (!any) row('', statusOf(id));
     }
     rows.sort((a, b) => a.Title.localeCompare(b.Title) || String(a.Season).localeCompare(String(b.Season), undefined, { numeric: true }));
     return rows;
@@ -529,6 +603,10 @@ GM_addStyle(".vx-panel {\n  position: fixed; right: 20px; bottom: 20px; z-index:
     setTimeout(() => download(`${base}-raw.json`, JSON.stringify(job.raw, null, 1), 'application/json'), 600);
     const seasons = rows.filter((r) => r.Season !== '').length;
     els.saved.textContent = `Saved ${base}.csv (${rows.length} rows: ${seasons} seasons, ${rows.length - seasons} shows) and ${base}-raw.json to your downloads. In Vesper: Import → Bring everything over → Serializd → Choose files…, and pick the .csv.`;
+    if (job.missing.length) {
+      els.saved.textContent += ` Not included, because Serializd's address for them wasn't found: ${job.missing.join(', ')}. Open each of those under Shows on your profile, then export again.`;
+      els.report.style.display = '';
+    }
     els.again.style.display = '';
   }
 
