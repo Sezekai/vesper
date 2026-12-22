@@ -160,8 +160,13 @@ jobs:
           GOOGLE_ID: ${{ secrets.VESPER_GOOGLE_ID }}
           GOOGLE_SECRET: ${{ secrets.VESPER_GOOGLE_SECRET }}
         run: |
-          flutter build apk --release --target-platform android-arm64 --dart-define=VESPER_VERSION=${{ steps.ver.outputs.version }} \
-            --dart-define=VESPER_GOOGLE_ID="$GOOGLE_ID" --dart-define=VESPER_GOOGLE_SECRET="$GOOGLE_SECRET"
+          # Maven sometimes refuses downloads for a minute (429): try again rather than fail.
+          for try in 1 2 3; do
+            if flutter build apk --release --target-platform android-arm64 --dart-define=VESPER_VERSION=${{ steps.ver.outputs.version }} \
+              --dart-define=VESPER_GOOGLE_ID="$GOOGLE_ID" --dart-define=VESPER_GOOGLE_SECRET="$GOOGLE_SECRET"; then break; fi
+            if [ $try = 3 ]; then exit 1; fi
+            sleep $((try * 90))
+          done
           cp build/app/outputs/flutter-apk/app-release.apk "Vesper-v${{ steps.ver.outputs.version }}-android.apk"
           ls -la Vesper-v*-android.apk
 
