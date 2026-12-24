@@ -26,6 +26,8 @@ void main() {
     late HttpServer srv;
     late List<int> zip;
     var digest = '';
+    var hasFile = true;
+    var pause = Duration.zero;
     Future<AppUpdater> updater({String infoVersion = '1.8.0'}) async {
       dir = Directory.systemTemp.createTempSync('vesper-update');
       final app = Directory(p.join(dir.path, 'App'))..createSync();
@@ -38,16 +40,19 @@ void main() {
       zip = ZipEncoder().encode(a);
       digest = sha256.convert(zip).toString();
       srv = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      srv.listen((r) {
+      srv.listen((r) async {
         if (r.uri.path == '/latest') {
           r.response.write(jsonEncode({
             'tag_name': 'v1.8.0',
             'assets': [
-              {'name': 'Vesper-v1.8.0-windows.zip', 'size': zip.length, 'digest': 'sha256:$digest', 'browser_download_url': 'http://127.0.0.1:${srv.port}/z'}
+              if (hasFile) {'name': 'Vesper-v1.8.0-windows.zip', 'size': zip.length, 'digest': 'sha256:$digest', 'browser_download_url': 'http://127.0.0.1:${srv.port}/z'}
             ]
           }));
         } else {
-          r.response.add(zip);
+          r.response.add(zip.sublist(0, zip.length ~/ 2));
+          await r.response.flush();
+          await Future<void>.delayed(pause);
+          r.response.add(zip.sublist(zip.length ~/ 2));
         }
         r.response.close();
       });
@@ -57,6 +62,8 @@ void main() {
     }
 
     tearDown(() async {
+      hasFile = true;
+      pause = Duration.zero;
       await srv.close(force: true);
       dir.deleteSync(recursive: true);
     });
@@ -68,6 +75,31 @@ void main() {
       expect(await u.download(), isTrue, reason: u.error);
       expect(u.ready, isTrue);
       expect(File(p.join(dir.path, '.update', 'App', 'apply-update.ps1')).existsSync(), isTrue);
+    });
+    test('tidying up leaves a download alone, then clears what an update left', () async {
+      pause = const Duration(seconds: 1);
+      final u = await updater();
+      final staged = File(p.join(dir.path, '.update', 'App', 'apply-update.ps1'));
+      await u.check();
+      final d = u.download();
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(u.busy, isTrue);
+      expect(u.finishOnStart(), isNull);
+      expect(await d, isTrue, reason: u.error);
+      u.finishOnStart();
+      expect(staged.existsSync(), isTrue);
+
+      File(p.join(dir.path, '.update', 'result.json')).writeAsStringSync('{"ok":false,"message":"why"}');
+      final next = AppUpdater.setUp(const UpdateConfig(appName: 'Vesper', repo: 'Sezekai/vesper', current: '1.7.5'))..testAppFolder = u.testAppFolder;
+      expect(next.finishOnStart()?.message, 'why');
+      expect(staged.existsSync(), isFalse);
+    });
+    test('a release without this device\'s file isn\'t offered', () async {
+      hasFile = false;
+      final u = await updater();
+      await u.check();
+      expect(u.latest?.version, '1.8.0');
+      expect(u.available, isFalse);
     });
     test('a damaged download is refused', () async {
       final u = await updater();
