@@ -1,3 +1,13 @@
+Vesper 1.8.0
+
+**This is the last version you need to install by hand.**
+
+- **Vesper updates itself.** When there's a new version, press Update: it shows the size and what's new, downloads with a progress bar, percentage, speed, time elapsed and time left (and Stop), and checks the file.
+  - On the PC, choose "Restart now" or "When I quit". The new version goes in place and Vesper opens again. If anything goes wrong, the old version is put back.
+  - On the phone, Android's installer opens. The first time, Android asks you to allow installing from Vesper.
+- **Update from Tether.** Vesper's tile in Tether shows when there's an update, and can install it on the PC from your phone.
+- It checks when it starts and twice a day while it's open. You can turn that off in Settings → About and updates.
+
 Vesper 1.7.5
 
 - **Serializd imports**: a heart on a whole show makes the show a favourite (there's a heart on its page now), and the day you rated a whole show is one of the dates you can choose.

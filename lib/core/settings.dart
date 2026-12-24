@@ -56,6 +56,9 @@ class Settings extends ChangeNotifier {
   /// Look for a newer Vesper on GitHub at start-up.
   bool checkUpdates = true;
 
+  /// The version that ran last, to say "Updated to …" after an update.
+  String lastVersion = '';
+
   /// Days between automatic full backups.
   int backupEvery = 7;
   int backupKeep = 8;
@@ -122,6 +125,7 @@ class Settings extends ChangeNotifier {
       detailWidth = ((m['detailWidth'] as num?)?.toDouble() ?? detailWidth).clamp(380, 900);
       popupW = (m['popupW'] as num?)?.toDouble() ?? popupW;
       checkUpdates = m['checkUpdates'] as bool? ?? checkUpdates;
+      lastVersion = m['lastVersion'] as String? ?? '';
       popupH = (m['popupH'] as num?)?.toDouble() ?? popupH;
       windowState = (m['window'] as Map?)?.cast<String, Object?>() ?? {};
       upcomingDays = (m['upcomingDays'] as num?)?.toInt() ?? upcomingDays;
@@ -161,6 +165,7 @@ class Settings extends ChangeNotifier {
           'detailWidth': detailWidth,
           'popupW': popupW,
           'checkUpdates': checkUpdates,
+          'lastVersion': lastVersion,
           'popupH': popupH,
           'window': windowState,
           'upcomingDays': upcomingDays,

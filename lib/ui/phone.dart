@@ -5,8 +5,8 @@ import '../core/jobs.dart';
 import '../core/model.dart';
 import '../core/store.dart';
 import '../core/sync_service.dart';
-import '../core/updates.dart';
-import 'common.dart';
+import '../core/app_updater.dart';
+import '../core/version.dart';
 import 'add_dialog.dart';
 import 'app.dart';
 import 'history_page.dart';
@@ -21,6 +21,7 @@ import 'title_panel.dart';
 import 'trash_page.dart';
 import 'upcoming_page.dart';
 import 'widgets.dart';
+import 'update_ui.dart';
 
 /// The phone app: the same library as the PC, with a bar along the bottom.
 class PhoneApp extends StatelessWidget {
@@ -100,7 +101,7 @@ class _PhoneHomeState extends State<PhoneHome> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([Nav.I, Updates.I]),
+      listenable: Listenable.merge([Nav.I, AppUpdater.I]),
       builder: (context, _) {
         final nav = Nav.I;
         final i = nav.page == PageId.trash
@@ -192,7 +193,7 @@ class _PhoneHomeState extends State<PhoneHome> with WidgetsBindingObserver {
                   label: 'For you',
                 ),
                 NavigationDestination(
-                  icon: Badge(isLabelVisible: Updates.I.available != null, backgroundColor: lk.acc, child: const Icon(Icons.settings_outlined)),
+                  icon: Badge(isLabelVisible: newVesper != null, backgroundColor: lk.acc, child: const Icon(Icons.settings_outlined)),
                   selectedIcon: Icon(Icons.settings, color: lk.acc),
                   label: 'Settings',
                 ),
@@ -302,7 +303,7 @@ class PhoneSettings extends StatelessWidget {
       );
     }
     return ListenableBuilder(
-      listenable: Listenable.merge([SyncService.I, Updates.I]),
+      listenable: Listenable.merge([SyncService.I, AppUpdater.I]),
       builder: (context, _) => ListView(
         padding: const EdgeInsets.fromLTRB(10, 16, 10, 40),
         children: [
@@ -317,23 +318,7 @@ class PhoneSettings extends StatelessWidget {
               ],
             ),
           ),
-          if (Updates.I.available != null)
-            Container(
-              margin: const EdgeInsets.fromLTRB(4, 0, 4, 12),
-              padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
-              decoration: BoxDecoration(color: lk.tint(tk.panel, 0.15), borderRadius: BorderRadius.circular(lk.rPanel), border: Border.all(color: lk.acc)),
-              child: Row(children: [
-                Icon(Icons.system_update_alt, color: lk.acc),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('Vesper ${Updates.I.available!.version} is out', style: ts(w: FontWeight.w700)),
-                    Text('You have $appVersion', style: ts(c: tk.faint, size: 12)),
-                  ]),
-                ),
-                Btn.primary('Get it', onTap: () => openUrl(Updates.I.available!.page)),
-              ]),
-            ),
+          if (newVesper != null) const Padding(padding: EdgeInsets.fromLTRB(4, 0, 4, 12), child: UpdateBox()),
           for (final (id, name, icon) in settingsParts)
             InkWell(
               onTap: () => Nav.I.openSettings(id),

@@ -13,7 +13,8 @@ import '../core/model.dart';
 import '../core/platform.dart';
 import '../core/settings.dart';
 import '../core/store.dart';
-import '../core/updates.dart';
+import '../core/app_updater.dart';
+import '../core/version.dart';
 import 'add_dialog.dart';
 import 'common.dart';
 import 'look.dart';
@@ -28,6 +29,7 @@ import 'title_panel.dart';
 import 'trash_page.dart';
 import 'upcoming_page.dart';
 import 'widgets.dart';
+import 'update_ui.dart';
 
 enum PageId { library, lists, upcoming, tracking, recs, history, trash, settings }
 
@@ -715,7 +717,7 @@ class Rail extends StatelessWidget {
   const Rail({super.key});
   @override
   Widget build(BuildContext context) =>
-      ListenableBuilder(listenable: Listenable.merge([Nav.I, Store.I, Updates.I]), builder: (context, _) => _build(context));
+      ListenableBuilder(listenable: Listenable.merge([Nav.I, Store.I, AppUpdater.I]), builder: (context, _) => _build(context));
 
   Widget _build(BuildContext context) {
     final nav = Nav.I;
@@ -768,7 +770,7 @@ class Rail extends StatelessWidget {
           item(Icons.auto_awesome_outlined, 'For you', nav.page == PageId.recs, () => nav.go(PageId.recs)),
           item(Icons.history, 'History', nav.page == PageId.history || nav.page == PageId.trash, () => nav.go(PageId.history)),
           const Spacer(),
-          if (Updates.I.available != null) _updateButton(Updates.I.available!),
+          if (newVesper != null && !AppUpdater.I.busy) _updateButton(newVesper!),
           Container(height: 1, color: tk.line, margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6)),
           item(Icons.settings_outlined, 'Settings', nav.page == PageId.settings, () => nav.go(PageId.settings)),
           item(Icons.keyboard_outlined, 'Keys', nav.keysOpen, () => nav.toggle('keys')),
@@ -780,12 +782,12 @@ class Rail extends StatelessWidget {
   }
 }
 
-/// "Update to 1.5.0": opens the release page to download it.
-Widget _updateButton(Update u) => Tooltip(
-      message: 'Vesper ${u.version} is out (you have $appVersion). Opens its download page.',
+/// "Update to 1.5.0": asks, then downloads and installs it.
+Widget _updateButton(Release u) => Tooltip(
+      message: 'Vesper ${u.version} is out (you have $appVersion). Press to update.',
       child: Hoverable(
         builder: (h) => GestureDetector(
-          onTap: () => openUrl(u.page),
+          onTap: startUpdate,
           onSecondaryTap: () => Nav.I.openSettings('about'),
           child: MouseRegion(
             cursor: SystemMouseCursors.click,
@@ -802,7 +804,7 @@ Widget _updateButton(Update u) => Tooltip(
                 const SizedBox(width: 10),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('Update to ${u.version}', style: ts(w: FontWeight.w700, size: 13)),
+                    Text(AppUpdater.I.ready ? 'Restart to update' : 'Update to ${u.version}', style: ts(w: FontWeight.w700, size: 13)),
                     Text('You have $appVersion', style: ts(c: tk.faint, size: 11)),
                   ]),
                 ),
@@ -851,6 +853,7 @@ class StatusBar extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
           ),
+          const UpdateChip(),
           ListenableBuilder(
             listenable: Store.I,
             builder: (_, _) {

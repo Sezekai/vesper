@@ -22,7 +22,8 @@ import '../core/platform.dart';
 import '../core/site_import.dart' show importSites;
 import '../core/sync.dart';
 import '../core/sync_service.dart';
-import '../core/updates.dart';
+import '../core/app_updater.dart';
+import '../core/version.dart';
 import 'app.dart';
 import 'common.dart' hide FormRow;
 import 'import_page.dart';
@@ -30,6 +31,7 @@ import 'look_page.dart';
 import 'stats_page.dart';
 import 'upcoming_page.dart';
 import 'widgets.dart';
+import 'update_ui.dart';
 
 const settingsParts = <(String, String, IconData)>[
   ('stats', 'Stats', Icons.insights_outlined),
@@ -127,7 +129,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([cfg, Nav.I, Jobs.I, SyncService.I, Updates.I]),
+      listenable: Listenable.merge([cfg, Nav.I, Jobs.I, SyncService.I, AppUpdater.I]),
       builder: (context, _) {
         final part = Nav.I.settingsPart;
         // The phone shows one part at a time (its list of parts is PhoneSettings).
@@ -753,55 +755,21 @@ class AboutPart extends StatelessWidget {
   const AboutPart({super.key});
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([Updates.I, cfg]),
+        listenable: Listenable.merge([AppUpdater.I, cfg]),
         builder: (context, _) {
-          final u = Updates.I;
-          final up = u.available;
-          final checked = u.checkedAt;
+          final up = newVesper;
+          final notes = up == null ? '' : notesSince(up.notes, AppUpdater.I.cfg.current);
           return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(color: tk.raised, borderRadius: BorderRadius.circular(lk.rPanel), border: Border.all(color: up != null ? lk.acc : tk.line)),
-              child: Row(children: [
-                VesperLogo(size: 52 * sc),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('Vesper $appVersion', style: ts(size: 18, w: FontWeight.w700)),
-                    const SizedBox(height: 4),
-                    Text(
-                      u.checking
-                          ? 'Checking for updates…'
-                          : up != null
-                              ? 'Vesper ${up.version} is out${up.published == null ? '' : ' (${up.published!.day} ${const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][up.published!.month - 1]} ${up.published!.year})'}.'
-                              : u.error != null
-                                  ? 'Couldn\'t check for updates: ${u.error}'
-                                  : checked != null
-                                      ? 'Up to date · checked at ${checked.hour.toString().padLeft(2, '0')}:${checked.minute.toString().padLeft(2, '0')}'
-                                      : 'Not checked yet',
-                      style: ts(c: up != null ? lk.acc : (u.error != null ? tk.danger : tk.sec), w: up != null ? FontWeight.w600 : null),
-                    ),
-                  ]),
-                ),
-                const SizedBox(width: 12),
-                if (up != null)
-                  Btn.primary('Get ${up.version}', icon: Icons.system_update_alt, onTap: () => openUrl(up.page))
-                else
-                  Btn(u.checking ? 'Checking…' : 'Check now', icon: Icons.refresh, onTap: u.checking ? null : () => u.check()),
-              ]),
-            ),
-            if (up != null && up.notes.trim().isNotEmpty) ...[
+            UpdateBox(leading: VesperLogo(size: 52 * sc)),
+            if (notes.isNotEmpty) ...[
               const SizedBox(height: 14),
-              Text("What's new in ${up.version}", style: ts(w: FontWeight.w700)),
+              Text("What's new in ${up!.version}", style: ts(w: FontWeight.w700)),
               const SizedBox(height: 6),
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(color: tk.ground, borderRadius: BorderRadius.circular(lk.rControl), border: Border.all(color: tk.line)),
-                child: SelectableText(_firstSection(up.notes), style: ts(c: tk.sec, size: 13).copyWith(height: 1.45)),
+                child: SelectableText(notes, style: ts(c: tk.sec, size: 13).copyWith(height: 1.45)),
               ),
-              const SizedBox(height: 8),
-              Text('The button opens the release page: download ${isPhone ? 'the .apk and open it to install over this one' : 'the .zip and replace your App folder with the one inside'}. Your library and settings stay.',
-                  style: ts(c: tk.faint, size: 12)),
             ],
             const SizedBox(height: 16),
             Row(children: [
@@ -810,22 +778,11 @@ class AboutPart extends StatelessWidget {
                 cfg.save();
               }),
               const SizedBox(width: 8),
-              Expanded(child: Text('Check for a newer version when Vesper starts', style: ts())),
+              Expanded(child: Text('Check for a newer version when Vesper starts, and twice a day', style: ts())),
             ]),
             const SizedBox(height: 6),
-            Text('Vesper only asks GitHub which versions exist; it never downloads or installs anything by itself.', style: ts(c: tk.faint, size: 12)),
+            Text('Vesper only asks GitHub which versions exist. It never downloads or installs one until you press Update.', style: ts(c: tk.faint, size: 12)),
           ]);
         },
       );
-
-  /// The release notes of that version only (they're stacked, newest first).
-  static String _firstSection(String notes) {
-    final lines = notes.replaceAll('\r', '').split('\n');
-    final out = <String>[];
-    for (final l in lines) {
-      if (out.isNotEmpty && RegExp(r'^Vesper \d+\.\d+').hasMatch(l.trim())) break;
-      out.add(l);
-    }
-    return out.skipWhile((l) => l.trim().isEmpty || RegExp(r'^Vesper \d').hasMatch(l.trim())).join('\n').replaceAll('**', '').trim();
-  }
 }

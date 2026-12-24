@@ -95,9 +95,18 @@ jobs:
           $pkg = "package\Vesper\App"
           New-Item -ItemType Directory -Force -Path $pkg | Out-Null
           Copy-Item -Recurse "build\windows\x64\runner\Release\*" $pkg
+          # For updates from inside the app and from Tether (app-standards updates/UPDATES.md).
+          Copy-Item "tools\updates\apply-update.ps1" $pkg
+          $info = [ordered]@{ schema = 1; id = "vesper"; name = "Vesper"; version = $v; repo = "Sezekai/vesper"; exe = "Vesper.exe"; quitArg = "--quit"; windowsAsset = "-windows.zip"; androidAsset = "-android.apk"; androidPackage = "com.sezekai.vesper"; processNames = @() }
+          [IO.File]::WriteAllText((Join-Path (Resolve-Path $pkg) "app-info.json"), ($info | ConvertTo-Json))
           Compress-Archive -Path "package\Vesper" -DestinationPath "Vesper-v$v-windows.zip" -CompressionLevel Optimal
           Compress-Archive -Path "selftest-shots\*" -DestinationPath "selftest-screenshots.zip"
           Get-Item "Vesper-v$v-windows.zip" | Format-Table Name, Length
+
+      # Nothing is published unless a real update works end to end.
+      - name: Test updating from inside the app, and --quit
+        shell: pwsh
+        run: ./tools/updates/test-update.ps1 -Package "package\Vesper" -Zip "Vesper-v${{ steps.ver.outputs.version }}-windows.zip" -Version "${{ steps.ver.outputs.version }}" -Exe "Vesper.exe" -Prefix "VESPER"
 
       - uses: actions/upload-artifact@v4
         with:

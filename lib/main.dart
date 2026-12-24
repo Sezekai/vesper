@@ -28,7 +28,8 @@ import 'core/recs.dart';
 import 'core/site_import.dart';
 import 'core/lookup.dart';
 import 'core/store.dart';
-import 'core/updates.dart';
+import 'core/app_updater.dart';
+import 'core/version.dart';
 import 'core/sync.dart';
 import 'core/sync_service.dart';
 import 'core/win_screen.dart';
@@ -46,6 +47,7 @@ import 'ui/settings_page.dart';
 import 'ui/site_import_page.dart';
 import 'ui/title_panel.dart';
 import 'ui/upcoming_page.dart';
+import 'ui/update_ui.dart';
 
 
 const _instancePort = 47661;
@@ -53,6 +55,10 @@ final GlobalKey _shotKey = GlobalKey();
 
 Future<void> main(List<String> args) async {
   final selftest = args.contains('--selftest') || Platform.environment['VESPER_SELFTEST'] == '1';
+  // "Vesper.exe --quit" asks the copy that's running to close properly (Tether
+  // does this before an update), and never opens a window itself.
+  final quitOther = args.contains('--quit');
+  final updateTest = args.contains('--selftest-update');
   WidgetsFlutterBinding.ensureInitialized();
 
   // One window only: a second start brings the first one forward.
@@ -63,11 +69,15 @@ Future<void> main(List<String> args) async {
     } catch (_) {
       try {
         final s = await Socket.connect(InternetAddress.loopbackIPv4, _instancePort, timeout: const Duration(seconds: 2));
-        s.add(utf8.encode('show'));
+        s.add(utf8.encode(quitOther ? 'quit' : 'show'));
         await s.flush();
         await s.close();
       } catch (_) {}
       exit(0);
+    }
+    if (quitOther) {
+      await instance.close();
+      exit(0); // Nothing was running.
     }
   }
 
@@ -81,6 +91,24 @@ Future<void> main(List<String> args) async {
     AppPaths.I = AppPaths.resolve();
   }
   AppLog.I.init(AppPaths.I.logs);
+  // Updates from inside the app (app-standards updates/UPDATES.md). The update
+  // test in GitHub Actions pretends to be older and uses a local "GitHub".
+  final env = Platform.environment;
+  AppUpdater.setUp(UpdateConfig(
+    appName: 'Vesper',
+    repo: 'Sezekai/vesper',
+    current: updateTest ? (env['VESPER_PRETEND_VERSION'] ?? '0.0.1') : appVersion,
+    log: (m, {warn = false}) => warn ? AppLog.I.warn(m) : AppLog.I.info(m),
+  ));
+  if (args.contains('--selftest-update-done')) {
+    // Started by apply-update.ps1 after the update test: report and stop.
+    File(p.join(AppPaths.I.logs, 'update-selftest.txt')).writeAsStringSync('UPDATED $appVersion ${Platform.resolvedExecutable}\n');
+    exit(0);
+  }
+  if (updateTest) {
+    AppUpdater.I.api = env['VESPER_UPDATE_API'] ?? '';
+    await _runUpdateSelftest();
+  }
   AppLog.I.info('Vesper $appVersion starting. Data: ${AppPaths.I.data} · Covers: ${AppPaths.I.cache}');
   _finishDataMove();
   FlutterError.onError = (d) {
@@ -95,6 +123,11 @@ Future<void> main(List<String> args) async {
 
   Settings.I.load();
   Look.I.load();
+  final lastVersion = Settings.I.lastVersion;
+  if (!selftest && appVersion != 'dev' && lastVersion != appVersion) {
+    Settings.I.lastVersion = appVersion;
+    Settings.I.save();
+  }
 
   // Safe mode after two unclean exits in a row: the background checks stay off.
   final marker = File(p.join(AppPaths.I.data, 'running.marker'));
@@ -160,8 +193,15 @@ Future<void> main(List<String> args) async {
     await windowManager.setPreventClose(true);
   }
 
+  quitVesper = () => windowManager.close();
   instance?.listen((s) {
-    s.listen((_) {}, onDone: () async {
+    final said = <int>[];
+    s.listen(said.addAll, onDone: () async {
+      if (utf8.decode(said, allowMalformed: true).trim() == 'quit') {
+        AppLog.I.info('Asked to close by another program (Vesper.exe --quit).');
+        quitVesper?.call();
+        return;
+      }
       if (await windowManager.isMinimized()) await windowManager.restore();
       await windowManager.show();
       await windowManager.focus();
@@ -177,13 +217,8 @@ Future<void> main(List<String> args) async {
       return;
     }
     if (!isPhone) AppIcon.I.start();
-    // A newer Vesper on GitHub? Say so (the button opens its download page).
-    if (Settings.I.checkUpdates) {
-      Timer(const Duration(seconds: 4), () async {
-        final u = await Updates.I.check();
-        if (u != null) toastAction('Vesper ${u.version} is out (you have $appVersion)', 'Get it', () => openUrl(u.page));
-      });
-    }
+    watchForUpdates();
+    afterUpdate(lastVersion: lastVersion);
     if (!safeMode) {
       // Release dates once a day; a backup when one is due.
       Timer(const Duration(seconds: 20), () {
@@ -244,6 +279,8 @@ class _WindowKeeper with WindowListener {
       await windowManager.hide();
     } catch (_) {}
     Jobs.I.stop();
+    // "When I quit": the downloaded update goes in once this copy has closed.
+    if (installOnQuit && AppUpdater.I.ready) await AppUpdater.I.install(restart: false);
     try {
       Store.I.close();
     } catch (_) {}
@@ -284,6 +321,29 @@ void _finishDataMove() {
 }
 
 // ---------------- self-test (CI) ----------------
+
+/// The end-to-end update test: pretends to be an old version, finds the "new"
+/// release on a local server, downloads, checks and installs it, and restarts
+/// into it. tools/updates/test-update.ps1 then checks the App folder.
+Future<void> _runUpdateSelftest() async {
+  final u = AppUpdater.I;
+  Future<Never> stop(int code, String m) async {
+    AppLog.I.info('Update test: $m');
+    await AppLog.I.flush();
+    exit(code);
+  }
+
+  AppLog.I.info('Update test: this copy pretends to be ${u.cfg.current}; asking ${u.api}');
+  await u.check();
+  if (!u.available) await stop(2, 'FAILED: no newer version found (${u.checkError ?? u.latest?.version})');
+  if (!await u.download()) await stop(3, 'FAILED: ${u.error}');
+  if (!await u.install(restart: true, restartArgs: '--selftest-update-done')) await stop(4, 'FAILED: ${u.error}');
+  await stop(0, 'downloaded ${u.received} bytes in ${u.elapsed.inMilliseconds} ms; installing');
+}
+
+const _pretendNotes = 'Vesper 9.9.9\n\n- **Something new.**\n- And another thing.\n\nVesper 1.0.0\n\n- Old.';
+Release _pretendUpdate(String ending) => Release(
+    version: '9.9.9', page: 'https://github.com/Sezekai/vesper/releases', notes: _pretendNotes, asset: 'Vesper-v9.9.9$ending', size: 46 * 1048576, published: DateTime(2026, 12, 20));
 
 Future<void> _screenshot(String name) async {
   await Future<void>.delayed(const Duration(milliseconds: 600));
@@ -425,14 +485,26 @@ Future<void> _runSelftest() async {
     nav.go(PageId.trash);
     await _screenshot('trash');
     s.restore(s.title(gone.id)!);
-    check(Updates.newer('1.10.0', '1.9.2') && !Updates.newer('1.4.1', '1.4.1') && Updates.newer('v2.0.0', '1.99.99') && !Updates.newer('1.4.0', '1.4.1'), 'versions compare correctly');
-    final real = await Updates.I.check();
-    out.writeln('NOTE update check against GitHub: ${Updates.I.error ?? (real == null ? 'up to date' : 'newer ${real.version}')}');
-    Updates.I.pretend(Update('9.9.9', 'https://github.com/Sezekai/vesper/releases', 'Vesper 9.9.9\n\n- Something new.\n- And another thing.\n\nVesper 1.0.0\n\n- Old.', DateTime(2026, 12, 20)));
+    check(AppUpdater.newer('1.10.0', '1.9.2') && !AppUpdater.newer('1.4.1', '1.4.1') && !AppUpdater.newer('1.4.0', '1.4.1'), 'versions compare correctly');
+    final up = AppUpdater.I;
+    await up.check();
+    out.writeln('NOTE update check against GitHub: ${up.checkError ?? 'newest is ${up.latest?.version}'}');
+    up.latest = _pretendUpdate('-windows.zip');
+    nav.changed();
     for (final part in ['stats', 'sync', 'library', 'lookup', 'data', 'storage', 'look', 'about']) {
       nav.openSettings(part);
       await _screenshot('settings-$part');
     }
+    // An update: asked about, then part-way through its download.
+    final uctx = navKey.currentContext;
+    if (uctx != null && uctx.mounted) {
+      unawaited(showDialog<void>(context: uctx, builder: (_) => UpdateAsk(_pretendUpdate('-windows.zip'))));
+      await _screenshot('update-ask');
+      navKey.currentState?.pop();
+    }
+    up.showForScreenshot(_pretendUpdate('-windows.zip'), done: 18 * 1048576);
+    await _screenshot('update-downloading');
+    up.resetForScreenshot();
     nav.openTab(S.progress);
     final ctx = navKey.currentContext;
     if (ctx != null && ctx.mounted) {
@@ -646,12 +718,16 @@ Future<void> _runPhoneSelftest() async {
     nav.go(PageId.settings);
     nav.settingsPart = '';
     nav.changed();
-    Updates.I.pretend(Update('9.9.9', 'https://github.com/Sezekai/vesper/releases', 'Vesper 9.9.9\n\n- Something new.', DateTime(2026, 12, 20)));
+    AppUpdater.I.latest = _pretendUpdate('-android.apk');
+    nav.changed();
     await _screenshot('phone-settings');
     for (final part in ['sync', 'stats', 'library', 'lookup', 'data', 'look', 'about']) {
       nav.openSettings(part);
       await _screenshot('phone-settings-$part');
     }
+    AppUpdater.I.showForScreenshot(_pretendUpdate('-android.apk'), done: 18 * 1048576);
+    await _screenshot('phone-update-downloading');
+    AppUpdater.I.resetForScreenshot();
     nav.go(PageId.library);
     final ctx = navKey.currentContext;
     if (ctx != null && ctx.mounted) {

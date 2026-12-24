@@ -85,6 +85,9 @@ class Jobs extends ChangeNotifier {
 
   void _changed() => notifyListeners();
 
+  /// After taking waiting work out of the queue.
+  void changed() => notifyListeners();
+
   /// Adds work to the queue; it never refuses because something is running.
   void add(Job job) {
     queue.add(job);

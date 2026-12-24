@@ -10,11 +10,13 @@ Vesper runs on Windows and Android, and keeps the two the same through your Goog
 2. Unzip it anywhere (for example `E:\Vesper`). You get `Vesper\App\Vesper.exe`.
 3. Run `Vesper.exe`. There's no installer and nothing goes in the registry.
 
-To update, replace the `App` folder with the new one. Your library and settings live outside it and stay.
+**To update, press Update** when Vesper says there's a new version (or Settings → About and updates). It downloads and checks the new version, closes, puts it in place and opens again. Your library and settings live outside the `App` folder and stay, and if anything goes wrong the old version is put back. [Tether](https://github.com/Sezekai/tether) can do the same from your phone.
+
+By hand: close Vesper and replace the `App` folder with the new one.
 
 The in-app browser (for looking things up by hand and reading web novels) uses Microsoft Edge WebView2, which Windows 10 and 11 already have.
 
-**On the phone:** download `Vesper-vX.Y.Z-android.apk` from the same release on the phone, open it and allow installing from your browser if Android asks. Each new APK installs over the old one and keeps the phone's library.
+**On the phone:** download `Vesper-vX.Y.Z-android.apk` from the same release on the phone, open it and allow installing from your browser if Android asks. After that, press Update in Vesper: it downloads the new version and opens Android's installer (the first time, Android asks you to allow installing from Vesper). Each new version installs over the old one and keeps the phone's library.
 
 ## Series (volumes, books, seasons)
 
@@ -163,3 +165,5 @@ Stage 2 secrets (Settings → Secrets and variables → Actions on the repo):
 `VESPER_PHONE=1` runs the phone layout in a phone-sized window on a PC (the CI self-test does this too), and `VESPER_SYNC_DIR` syncs through a plain folder instead of Google Drive.
 
 Flutter 3.50, Dart 3.14. `flutter test` runs the unit tests (`VESPER_LIVE=1 flutter test test/lookup_live_test.dart` also tries the real lookups). `flutter build windows` builds; `Vesper.exe --selftest` with `VESPER_ROOT` and `VESPER_DATA` set runs the packaged self-test, which makes a sample library, goes through every screen and saves screenshots to the logs folder. GitHub Actions does all of this on every push to `main` and publishes the release named after the version in `pubspec.yaml`.
+
+Updates follow kit 1 of [app-standards](https://github.com/Sezekai/app-standards) (`updates/UPDATES.md`). `lib/core/app_updater.dart` and `tools/updates/` are copies: change them there, not here. `Vesper.exe --quit` closes a running copy properly. Before publishing, GitHub Actions updates a pretend 0.0.1 to the new build (`--selftest-update`) and checks `--quit`.
