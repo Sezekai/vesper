@@ -73,11 +73,11 @@ Future<void> main(List<String> args) async {
         await s.flush();
         await s.close();
       } catch (_) {}
-      exit(0);
+      WinScreen.terminate(0);
     }
     if (quitOther) {
       await instance.close();
-      exit(0); // Nothing was running.
+      WinScreen.terminate(0); // Nothing was running.
     }
   }
 
@@ -103,7 +103,7 @@ Future<void> main(List<String> args) async {
   if (args.contains('--selftest-update-done')) {
     // Started by apply-update.ps1 after the update test: report and stop.
     File(p.join(AppPaths.I.logs, 'update-selftest.txt')).writeAsStringSync('UPDATED $appVersion ${Platform.resolvedExecutable}\n');
-    exit(0);
+    WinScreen.terminate(0);
   }
   if (updateTest) {
     AppUpdater.I.api = env['VESPER_UPDATE_API'] ?? '';
@@ -330,7 +330,7 @@ Future<void> _runUpdateSelftest() async {
   Future<Never> stop(int code, String m) async {
     AppLog.I.info('Update test: $m');
     await AppLog.I.flush();
-    exit(code);
+    WinScreen.terminate(code);
   }
 
   AppLog.I.info('Update test: this copy pretends to be ${u.cfg.current}; asking ${u.api}');
@@ -658,7 +658,7 @@ Future<void> _runSelftest() async {
   try {
     Store.I.close();
   } catch (_) {}
-  exit(ok ? 0 : 1);
+  WinScreen.terminate(ok ? 0 : 1);
 }
 
 /// The phone app's self-test: every screen at phone size, and a sync through a folder.
@@ -767,7 +767,7 @@ Future<void> _runPhoneSelftest() async {
   try {
     Store.I.close();
   } catch (_) {}
-  exit(ok ? 0 : 1);
+  WinScreen.terminate(ok ? 0 : 1);
 }
 
 
