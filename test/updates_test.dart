@@ -101,6 +101,21 @@ void main() {
       expect(u.latest?.version, '1.8.0');
       expect(u.available, isFalse);
     });
+    test('an install that can\'t start keeps the download, to try again', () async {
+      final u = await updater();
+      await u.check();
+      expect(await u.download(), isTrue, reason: u.error);
+      // A folder where the script's copy goes, so it can't be written.
+      final block = Directory(p.join(dir.path, '.update', 'apply-update.ps1'))..createSync();
+      expect(await u.install(), isFalse);
+      expect(u.error, contains('couldn\'t be started'));
+      expect(u.ready, isTrue);
+      // With its files gone, it has to be downloaded again.
+      File(p.join(dir.path, '.update', 'App', 'apply-update.ps1')).deleteSync();
+      expect(await u.install(), isFalse);
+      expect(u.ready, isFalse);
+      block.deleteSync();
+    });
     test('a damaged download is refused', () async {
       final u = await updater();
       digest = '0' * 64;

@@ -1,6 +1,11 @@
+Vesper 1.8.1
+
+- **If an update can't be installed, Vesper says why and stays open.** Press "Try again" and it installs the copy it already downloaded, instead of downloading it again.
+- An update is only offered once your device's file is ready to download.
+
 Vesper 1.8.0
 
-**This is the last version you need to install by hand.**
+**From this version on, Vesper updates itself.**
 
 - **Vesper updates itself.** When there's a new version, press Update: it shows the size and what's new, downloads with a progress bar, percentage, speed, time elapsed and time left (and Stop), and checks the file.
   - On the PC, choose "Restart now" or "When I quit". The new version goes in place and Vesper opens again. If anything goes wrong, the old version is put back.

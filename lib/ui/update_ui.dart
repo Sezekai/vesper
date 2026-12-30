@@ -118,7 +118,7 @@ Future<void> finishUpdate() async {
   if (ctx == null || !_u.ready) return;
   final v = _u.latest!.version;
   if (Platform.isAndroid) {
-    await _u.install();
+    if (!await _u.install() && _u.error != null) toast(_u.error!, ToastKind.error);
     return;
   }
   final now = await showDialog<bool>(
@@ -143,11 +143,25 @@ Future<void> finishUpdate() async {
   );
   if (now == true) {
     installOnQuit = false;
-    if (await _u.install(restart: true)) quitVesper?.call();
+    // Close only once the install has started. Otherwise say why and stay open.
+    if (await _u.install(restart: true)) {
+      quitVesper?.call();
+    } else {
+      await installProblem();
+    }
   } else if (now == false) {
     installOnQuit = true;
     toast('Vesper $v goes in when you close Vesper.');
   }
+}
+
+/// The install couldn't start: says why, and offers to try again (without
+/// downloading it again, unless its files have gone).
+Future<void> installProblem() async {
+  final ctx = navKey.currentContext;
+  if (ctx == null || !ctx.mounted) return;
+  final again = await confirm(ctx, 'The update couldn\'t be installed', _u.error ?? 'It didn\'t start. Nothing was changed.', confirmLabel: 'Try again');
+  if (again) await (_u.ready ? finishUpdate() : startUpdate());
 }
 
 /// "Update to Vesper 1.8.0?": the size, what happens and what's new.
