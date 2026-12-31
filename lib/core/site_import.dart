@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import 'csvx.dart';
 import 'dates.dart';
+import 'goodreads.dart';
 import 'imports.dart';
 import 'lookup.dart';
 import 'model.dart';
@@ -18,6 +19,7 @@ const importSites = {
   'letterboxd': 'Letterboxd',
   'serializd': 'Serializd',
   'backloggd': 'Backloggd',
+  'goodreads': 'Goodreads',
   'anilist': 'AniList',
 };
 
@@ -88,6 +90,9 @@ class SiteEntry extends ImportItem {
   String? note;
   String? platform;
 
+  /// What Goodreads' file says about a book.
+  BookInfo? book;
+
   /// Marked as liked or a favourite on the site.
   bool favourite = false;
 
@@ -106,12 +111,12 @@ class SiteBatch {
 
 String _day(int y, int m, int d) => '$y-${'$m'.padLeft(2, '0')}-${'$d'.padLeft(2, '0')}';
 
-/// "2024-03-05", "2024-03-05T…", "05/03/2024", "Mar 5, 2024" → "2024-03-05".
+/// "2024-03-05", "2024-03-05T…", "2024/03/05", "05/03/2024", "Mar 5, 2024" → "2024-03-05".
 String? anyDate(String? s) {
   if (s == null) return null;
   final t = s.trim();
   if (t.isEmpty) return null;
-  var m = RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})').firstMatch(t);
+  var m = RegExp(r'^(\d{4})[-/](\d{1,2})[-/](\d{1,2})').firstMatch(t);
   if (m != null) return _day(int.parse(m.group(1)!), int.parse(m.group(2)!), int.parse(m.group(3)!));
   m = RegExp(r'^(\d{1,2})[/.](\d{1,2})[/.](\d{4})').firstMatch(t);
   if (m != null) return _day(int.parse(m.group(3)!), int.parse(m.group(2)!), int.parse(m.group(1)!));
@@ -184,6 +189,8 @@ Future<SiteBatch> readSiteFiles(String site, List<String> paths) async {
         _imdbFile(name, rows, out);
       case 'letterboxd':
         _letterboxdFile(name, rows, out);
+      case 'goodreads':
+        goodreadsFile(rows, out);
       default:
         _genericFile(site, name, rows, out);
     }

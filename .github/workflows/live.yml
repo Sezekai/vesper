@@ -1,0 +1,24 @@
+# Tries the lookups against the real sites. Not part of a release: run it by
+# hand, or push to the live-check branch.
+name: Live lookups
+on:
+  workflow_dispatch:
+  push:
+    branches: [live-check]
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.0
+          cache: true
+      - run: flutter pub get
+      - run: flutter test test/lookup_live_test.dart
+        env:
+          VESPER_LIVE: '1'

@@ -415,6 +415,25 @@ class Store extends ChangeNotifier {
     }
   }
 
+  /// Titles an import (before 1.9.0) gave the day of the import as a date,
+  /// because the site had none.
+  List<Title> importDayDates() {
+    final out = <Title>[];
+    for (final r in importMemo().values) {
+      final t = r.f['decision'] == 'added' ? title(r.f['title'] as String?) : null;
+      if (t == null || t.deleted) continue;
+      final day = Day.of(DateTime.fromMillisecondsSinceEpoch(t.created));
+      if ((t.status == S.completed && t.start == null && t.end == day) || (t.status == S.progress && t.start == day)) out.add(t);
+    }
+    return out;
+  }
+
+  void clearImportDayDates() => batch(() {
+        for (final t in importDayDates()) {
+          update(t, {t.status == S.completed ? 'end' : 'start': null}, kind: 'dates');
+        }
+      });
+
   /// Forgets what imports from [site] did (all of it, or only some decisions),
   /// so a later import offers those titles again.
   int forgetImports(String site, {Set<String>? decisions}) => batch(() {
@@ -709,7 +728,9 @@ class Store extends ChangeNotifier {
   }
 
   /// Adds a title to the library. [fields] hold what the lookup found.
-  String addTitle(Map<String, Object?> fields, {String status = S.planned, String? category, String source = 'vesper', int? ts}) {
+  /// [dates]: an unset start or finish becomes today. Not for imports, where
+  /// no date means it isn't known.
+  String addTitle(Map<String, Object?> fields, {String status = S.planned, String? category, String source = 'vesper', int? ts, bool dates = true}) {
     return batch(() {
       final cat = category ?? defaultCategory(status);
       final siblings = titles.where((t) => t.status == status && categoryIdOf(t) == cat);
@@ -720,8 +741,8 @@ class Store extends ChangeNotifier {
         'category': cat,
         'order': nextOrder(siblings),
         'statusAt': ts ?? DateTime.now().millisecondsSinceEpoch,
-        if (status == S.progress && fields['start'] == null) 'start': today,
-        if (status == S.completed && fields['end'] == null) 'end': today,
+        if (dates && status == S.progress && fields['start'] == null) 'start': today,
+        if (dates && status == S.completed && fields['end'] == null) 'end': today,
         if (status == S.completed && fields['progress'] == null && fields['total'] is num && fields['media'] != 'game') 'progress': fields['total'],
       }, source: source, ts: ts);
     });

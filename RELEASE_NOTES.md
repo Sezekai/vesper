@@ -1,3 +1,12 @@
+Vesper 1.9.0
+
+- **Goodreads import.** Import → Bring everything over → Goodreads. It brings each book's shelf, rating, the day you finished it, rereads, review, favourites and series, and you check it all before anything is added.
+  - Books of a series are put on a series page, in order.
+  - Goodreads calls everything a book, so Vesper works out which are manga, light novels or comics. You can change it for each one.
+  - Your own shelves can become lists.
+  - Books that Open Library and Google Books don't have are still added, from what the file says.
+- **Fixed: wrong finish dates from imports.** Finished titles with no date on the other site were given the day of the import. Now they have no date. If you have any, Settings → Data → Imports from other sites shows a button to clear them.
+
 Vesper 1.8.1
 
 - **If an update can't be installed, Vesper says why and stays open.** Press "Try again" and it installs the copy it already downloaded, instead of downloading it again.

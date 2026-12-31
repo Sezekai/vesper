@@ -808,7 +808,7 @@ class _ReviewState extends State<_Review> {
               if (it.rating != null) 'rating': it.rating,
             };
         String addOne(Map<String, Object?> fields) => it.logged
-            ? st.addTitle({...fields, ...logFields()}, status: it.status!, source: 'import')
+            ? st.addTitle({...fields, ...logFields()}, status: it.status!, source: 'import', dates: false)
             : st.addTitle(fields, status: status0, category: cat, source: 'import');
         void updateOne(Title t) {
           if (!it.logged) return;

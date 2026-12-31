@@ -192,6 +192,23 @@ class _SettingsPageState extends State<SettingsPage> {
     final sites = {for (final r in memo) '${r.f['site']}'}.toList()..sort();
     return _section('Imports from other sites',
         'Each import remembers the titles it added or changed, and the ones you left out, so the next import from that site skips them. Forget them here to be offered them again.', [
+      if (st.importDayDates() case final wrong when wrong.isNotEmpty) ...[
+        Text(
+          '${wrong.length} imported title${wrong.length == 1 ? ' has' : 's have'} the day of the import as ${wrong.length == 1 ? 'its' : 'their'} date, because the site didn\'t have one and older versions of Vesper filled it in. '
+          'For example: ${wrong.take(3).map((t) => t.name).join(', ')}.',
+          style: ts(c: tk.sec),
+        ),
+        const SizedBox(height: 6),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Btn('Clear those ${wrong.length} dates', icon: Icons.event_busy_outlined, dense: true, onTap: () {
+            st.clearImportDayDates();
+            toastAction('Cleared ${wrong.length} dates', 'Undo', () => st.undo());
+            setState(() {});
+          }),
+        ),
+        const SizedBox(height: 10),
+      ],
       if (sites.isEmpty) Text('Nothing imported yet.', style: ts(c: tk.faint)),
       for (final site in sites)
         Builder(builder: (context) {

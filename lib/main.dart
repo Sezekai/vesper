@@ -19,6 +19,7 @@ import 'core/covers.dart';
 import 'core/jobs.dart';
 import 'core/log.dart';
 import 'core/model.dart';
+import 'core/net.dart';
 import 'core/paths.dart';
 import 'core/platform.dart';
 import 'core/query.dart';
@@ -633,6 +634,45 @@ Future<void> _runSelftest() async {
         nav.openSettings('data');
         await _screenshot('settings-imports');
         nav.go(PageId.library);
+
+        // Goodreads: two books of a series, one neither site has, and one you
+        // have. The book sites are played by a stand-in, so it's the same every time.
+        final csv = File(p.join(Directory.systemTemp.path, 'vesper-goodreads-test.csv'))
+          ..writeAsStringSync('Book Id,Title,Author,ISBN,ISBN13,My Rating,Publisher,Number of Pages,Year Published,Original Publication Year,Date Read,Date Added,Bookshelves,Exclusive Shelf,My Review,Read Count\n'
+              '1,"The Final Empire (Mistborn, #1)",Brandon Sanderson,"=""0765311785""","=""9780765311788""",5,DAW Books,662,2007,2007,2024/03/05,2023/12/01,"favourites, fantasy",read,Loved it<br/>twice,2\n'
+              '2,"The Well of Ascension (Mistborn, #2)",Brandon Sanderson,"=""""","=""""",4,DAW Books,994,2011,2011,,2024/03/06,fantasy,read,,1\n'
+              '3,Zine Nobody Catalogued,Some Friend,"=""""","=""""",0,,40,2020,,,2024/04/01,to-read,to-read,,0\n'
+              '4,Dune,Frank Herbert,"=""""","=""""",5,Ace,617,1990,1965,2022/01/09,2021/01/01,,read,,1\n');
+        final fake0 = Net.I.fake;
+        Net.I.fake = (method, uri, body) async {
+          if (uri.host == 'www.googleapis.com') return {'items': <Object>[]};
+          if (uri.host != 'openlibrary.org') return fake0?.call(method, uri, body);
+          final said = '${uri.queryParameters}';
+          Map book(String key, String name, int year) => {'key': '/works/$key', 'title': name, 'author_name': ['Brandon Sanderson'], 'first_publish_year': year, 'number_of_pages_median': 700, 'subject': ['Fantasy']};
+          if (said.contains('9780765311788')) return {'docs': [book('OLT1W', 'L\'empire ultime', 2007)]};
+          if (said.contains('Well of Ascension')) return {'docs': [book('OLT2W', "The Well of Ascension", 2011)]};
+          if (uri.path == '/search.json') return {'docs': <Object>[]};
+          return {'description': 'From the stand-in.'};
+        };
+        try {
+          startSiteImport(await readSiteFiles('goodreads', [csv.path]));
+          await waitFor('from Goodreads');
+          await _screenshot('goodreads-review');
+          applyOpenSiteReview?.call();
+          await waitFor('Imported from Goodreads');
+        } finally {
+          Net.I.fake = fake0;
+          csv.deleteSync();
+        }
+        Title? bk(String n) => s.titles.where((t) => t.name == n && t.media == 'book').firstOrNull;
+        final w1 = bk('The Final Empire'), w2 = bk("The Well of Ascension"), zine = bk('Zine Nobody Catalogued');
+        check(w1 != null && w1.rating == 10 && w1.end.toString() == '2024-03-05' && w1.total == 662 && w1.runs.length == 1 && w1.favourite && s.notesOf(w1.id).single.text == 'Loved it\ntwice',
+            'Goodreads: a book found by ISBN keeps its own name, date, pages, reread, favourite and review (${w1?.f})');
+        check(w2 != null && w2.status == S.completed && w2.end == null && w2.start == null, 'Goodreads: a book with no date read has no dates (${w2?.start}, ${w2?.end})');
+        final kk = w1 == null ? null : s.seriesOf(w1);
+        check(kk?.name == 'Mistborn' && s.partsOf(kk!.id).map((t) => t.seriesNo).join(',') == '1,2', 'Goodreads: books of a series share a series page (${kk?.name})');
+        check(zine != null && zine.status == S.planned && zine.creators.join() == 'Some Friend', 'Goodreads: a book neither site has is added from the file');
+        check(s.titles.where((t) => t.name == 'Dune' && t.media == 'book').length == 1, 'Goodreads: a book you have isn\'t added twice');
       } catch (e) {
         out.writeln('NOTE site import test: $e');
       }

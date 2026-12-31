@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart' hide Title;
 
 import '../core/dates.dart';
+import '../core/goodreads.dart';
 import '../core/jobs.dart';
 import '../core/lookup.dart';
 import '../core/model.dart';
@@ -21,6 +22,7 @@ const siteHelp = {
   'letterboxd': '**Letterboxd**: Settings → Data → Export your data. Choose the .zip as it is.',
   'serializd': '**Serializd**: the .csv from the Vesper exporter for Tampermonkey. Every season with its rating, dates and list. Needs your TMDB key (Settings → Lookup).',
   'backloggd': '**Backloggd**: the .json and/or .csv from the Backloggd export extension (pick both if you have both). Status, rating, every playthrough with its dates, platform, hours, reviews and liked games.',
+  'goodreads': '**Goodreads**: on a computer, My Books → Import and export (under Tools) → Export Library, then the link that appears. Every book with its shelf, rating, the day you finished it, rereads, review and series. Books in a series get a series page.',
   'anilist': '**AniList**: your username (the profile must be public). Everything: status, score, progress, dates, rewatches, notes.',
 };
 
@@ -131,7 +133,14 @@ class _SiteImportCardsState extends State<SiteImportCards> {
 /// One title the import would add or change (several sites' entries for the
 /// same title become one row).
 class ImpRow {
-  ImpRow(this.entries, this.m);
+  ImpRow(this.entries, this.m) : kind = (m.item as SiteEntry).book?.kind;
+
+  /// A Goodreads book: what type of title it becomes.
+  String? kind;
+  BookInfo? get book => entries.first.book;
+
+  /// The match was picked by hand, so its own name is used.
+  bool byHand = false;
   final List<SiteEntry> entries;
   final MatchRow m;
   Title? have;
@@ -192,6 +201,8 @@ void startSiteImport(SiteBatch b) {
       final e = rows[i].item as SiteEntry;
       if (e.unresolved != null || ((e.nextSeason || e.seasonId != null) && e.season == null)) {
         rows[i].error = e.unresolved ?? 'Its season wasn\'t looked up.';
+      } else if (e.book != null) {
+        await matchBook(rows[i]);
       } else {
         await matchOne(rows[i]);
       }
@@ -205,6 +216,83 @@ void startSiteImport(SiteBatch b) {
   }, canPause: true));
 }
 
+/// A Goodreads book: one you have (by name and author, or the same number of
+/// the same series), else found on Open Library or Google Books.
+Future<void> matchBook(MatchRow r) async {
+  final e = r.item as SiteEntry;
+  final b = e.book!;
+  r.error = null;
+  r.confidence = 1;
+  final names = {normTitle(b.title), normTitle(b.title.split(RegExp(r':\s')).first)};
+  final kinds = {b.kind, 'book'};
+  for (final t in st.titles) {
+    if (!kinds.contains(t.media)) continue;
+    final sr = st.seriesOf(t);
+    final samePart = b.part != null && sr != null && t.seriesNo == b.part && normTitle(sr.name) == normTitle(b.series!);
+    final sameName = [t.name, ...t.altNames].any((n) => normTitle(n) == names.first) || (names.contains(normTitle(t.name)) && t.creators.isNotEmpty);
+    if (samePart || (sameName && sameAuthor(b.author, t.creators))) {
+      r.local = t;
+      return;
+    }
+  }
+  final m = await findBook(b);
+  r.match = m.found;
+  r.confidence = m.confidence;
+  r.others = m.others;
+  r.error = m.error;
+  if (m.error != null) e.unresolved = m.error;
+}
+
+/// The title you have for a row's match. Open Library files every volume of
+/// some manga under one entry, so a volume only counts if it's the same one.
+Title? haveFor(ImpRow r) {
+  final f = r.m.match;
+  if (f == null) return null;
+  final t = st.findBySource(f.source, f.sourceId);
+  final b = r.book;
+  if (t == null || b == null || b.part == null || r.byHand) return t;
+  return t.seriesNo == b.part || normTitle(t.name) == normTitle(b.title) ? t : null;
+}
+
+/// Puts imported books on their series' pages: a series you have, or a new one
+/// once there are two or more books of it.
+int groupBookSeries(List<(String id, BookInfo b, String kind)> done) {
+  final by = <String, List<(String, BookInfo, String)>>{};
+  for (final x in done) {
+    if (x.$2.series != null) (by['${normTitle(x.$2.series!)}|${x.$3}'] ??= []).add(x);
+  }
+  var made = 0;
+  st.batch(() {
+    for (final es in by.values) {
+      final free = es.where((x) => st.title(x.$1)?.seriesId == null).toList();
+      if (free.isEmpty) continue;
+      final name = es.first.$2.series!, kind = es.first.$3;
+      var sid = st.allSeries.where((s) => s.media == kind && normTitle(s.name) == normTitle(name)).map((s) => s.id).firstOrNull ??
+          es.map((x) => st.title(x.$1)?.seriesId).whereType<String>().firstOrNull;
+      if (sid == null) {
+        if (free.length < 2) continue;
+        free.sort((a, b) => (a.$2.part ?? 1e9).compareTo(b.$2.part ?? 1e9));
+        final t = st.title(free.first.$1)!;
+        sid = st.seriesFor({
+          'name': name,
+          'media': kind,
+          if (t.coverUrl.isNotEmpty) 'cover': t.coverUrl,
+          for (final k in ['creators', 'genres', 'release', 'studios'])
+            if (t.f[k] != null) k: t.f[k],
+        });
+        made++;
+      }
+      for (final (id, b, _) in free) {
+        final t = st.title(id);
+        if (t == null) continue;
+        // A box set has no number: it goes at the end.
+        b.part == null ? st.update(t, {'series': sid}, kind: 'series') : st.joinSeries(t, sid, b.part!);
+      }
+    }
+  });
+  return made;
+}
+
 /// Entries that matched the same title become one row; the row's tab, dates
 /// and rating are worked out, with the other dates and ratings to pick from.
 List<ImpRow> _group(List<MatchRow> ms) {
@@ -212,7 +300,7 @@ List<ImpRow> _group(List<MatchRow> ms) {
   final out = <ImpRow>[];
   for (final m in ms) {
     final e = m.item as SiteEntry;
-    final key = m.local != null ? 'local:${m.local!.id}' : (m.match != null ? '${m.match!.source}:${m.match!.sourceId}:${e.season ?? ''}' : null);
+    final key = m.local != null ? 'local:${m.local!.id}' : (m.match != null ? '${m.match!.source}:${m.match!.sourceId}:${e.season ?? e.book?.part ?? ''}' : null);
     if (key != null && by.containsKey(key)) {
       by[key]!.entries.add(e);
       continue;
@@ -263,7 +351,7 @@ void settleRow(ImpRow r) {
   r.favourite = es.any((e) => e.favourite);
   r.showRating = es.map((e) => e.showRating).whereType<int>().firstOrNull;
   r.showFavourite = es.any((e) => e.showFavourite);
-  r.have = r.m.local ?? (r.m.match == null ? null : st.findBySource(r.m.match!.source, r.m.match!.sourceId));
+  r.have = r.m.local ?? haveFor(r);
   diffRow(r);
   if (r.section == 'missing') r.include = false;
 }
@@ -338,6 +426,10 @@ class _SiteReviewState extends State<SiteReview> {
   late String section = _count('new') > 0 ? 'new' : (_count('changes') > 0 ? 'changes' : 'missing');
   final q = TextEditingController();
 
+  /// Also make lists out of your own Goodreads shelves.
+  bool shelves = false;
+  late final Set<String> shelfNames = {for (final r in widget.rows) for (final e in r.entries) ...?e.book?.shelves};
+
   int _count(String s) => widget.rows.where((r) => r.section == s).length;
 
   @override
@@ -401,6 +493,21 @@ class _SiteReviewState extends State<SiteReview> {
               ],
             ]),
             if (section != 'same' && section != 'missing') _fillBar(rows),
+            if (shelfNames.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Row(children: [
+                  Checkbox(value: shelves, onChanged: (v) => setState(() => shelves = v ?? false)),
+                  Expanded(
+                    child: Text(
+                      'Also make lists from your ${shelfNames.length} own shel${shelfNames.length == 1 ? 'f' : 'ves'}: ${shelfNames.take(8).join(', ')}${shelfNames.length > 8 ? '…' : ''}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: ts(c: tk.sec, size: 12.5),
+                    ),
+                  ),
+                ]),
+              ),
             const SizedBox(height: 8),
             Expanded(
               child: rows.isEmpty
@@ -418,14 +525,14 @@ class _SiteReviewState extends State<SiteReview> {
     );
   }
 
-  String _name(ImpRow r) => r.have?.name ?? r.m.match?.name ?? r.entries.first.name;
+  String _name(ImpRow r) => r.have?.name ?? (r.book != null && !r.byHand && r.m.match != null ? r.book!.title : r.m.match?.name) ?? r.entries.first.name;
 
   Widget _row(ImpRow r, int i) {
     final f = r.m.match;
     final t = r.have;
     final e = r.entries.first;
     final cover = t?.coverUrl ?? f?.cover ?? e.cover ?? '';
-    final media = t?.media ?? f?.media ?? e.media ?? 'movie';
+    final media = t?.media ?? r.kind ?? f?.media ?? e.media ?? 'movie';
     final mt = mediaOf(media);
     final head = Row(children: [
       if (r.section != 'same')
@@ -437,8 +544,8 @@ class _SiteReviewState extends State<SiteReview> {
           Text(_name(r), maxLines: 2, overflow: TextOverflow.ellipsis, style: ts(w: FontWeight.w600, c: f == null && t == null ? tk.danger : null)),
           Text(
             [
-              'From ${r.sites}: "${e.name}"${e.year != null ? ' (${e.year})' : ''}${r.season != null ? ' · Season ${r.season}' : ''}',
-              if (t == null && f != null) [f.format ?? mt.name, if (f.year != null) '${f.year}', Lookup.I.byId(f.source)?.name ?? ''].where((x) => x.isNotEmpty).join(' · '),
+              'From ${r.sites}: "${e.name}"${e.year != null ? ' (${e.year})' : ''}${r.season != null ? ' · Season ${r.season}' : ''}${r.book?.series != null ? ' · ${r.book!.series}${r.book!.part == null ? '' : ' #${r.book!.part}'}' : ''}',
+              if (t == null && f != null) [f.format ?? mt.name, if (f.year != null) '${f.year}', Lookup.I.byId(f.source)?.name ?? (f.source == 'goodreads' ? 'details from your file, no cover (the book sites don\'t have it)' : '')].where((x) => x.isNotEmpty).join(' · '),
               if (t != null) 'In your ${S.tabName(t.status)}',
               if (r.m.local == null && f != null && r.m.confidence < 0.75) 'check this match',
               if (t == null && f == null) ?r.m.error,
@@ -504,6 +611,13 @@ class _SiteReviewState extends State<SiteReview> {
   /// The tab, dates, rating and rewatches a new title gets.
   Widget _editors(ImpRow r, MediaType mt) {
     return Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      if (r.kind != null)
+        Drop<String>(
+          value: r.kind!,
+          tooltip: 'What type of title it is. Goodreads doesn\'t say, so this is worked out from your shelves, its name and its publisher.',
+          items: [for (final k in ['book', 'lightnovel', 'webnovel', 'manga', 'comic']) (k, mediaOf(k).name)],
+          onChanged: (v) => setState(() => r.kind = v),
+        ),
       Drop<String>(value: r.status, items: [for (final s in S.all) (s, S.label(s, mt))], onChanged: (v) => setState(() => r.status = v)),
       _dateBtn(r, true),
       _dateBtn(r, false),
@@ -511,7 +625,7 @@ class _SiteReviewState extends State<SiteReview> {
       if (r.showRating != null && r.showId != null)
         Drop<int>(value: r.showRating!, prefix: 'Whole show: ', items: [(0, 'none'), for (var n = 10; n >= 1; n--) (n, '$n/10')], onChanged: (v) => setState(() => r.showRating = v)),
       if (r.dateChoices.length > 1 || r.dateChoices.any((d) => !d.auto)) _dateChoice(r),
-      if (r.runs.isNotEmpty) Text('+ ${r.runs.length} earlier ${mt.group == 'read' ? 'read' : 'watch'}${r.runs.length == 1 ? '' : 'es'}', style: ts(c: tk.sec, size: 12)),
+      if (r.runs.isNotEmpty) Text('+ ${r.runs.length} earlier ${mt.group == 'read' ? 'read${r.runs.length == 1 ? '' : 's'}' : 'watch${r.runs.length == 1 ? '' : 'es'}'}', style: ts(c: tk.sec, size: 12)),
       if (r.progress != null && r.progress! > 0) Text('${r.progress} ${mt.units}', style: ts(c: tk.sec, size: 12)),
       if (r.favourite) Text('♥ favourite', style: ts(c: tk.sec, size: 12)),
       if (r.showFavourite) Text('♥ whole show', style: ts(c: tk.sec, size: 12)),
@@ -650,6 +764,7 @@ class _SiteReviewState extends State<SiteReview> {
       r.m.match = r.m.others[int.parse(pick)];
       r.m.confidence = 1;
       r.m.local = null;
+      r.byHand = true;
       settleRow(r);
       r.include = true;
     });
@@ -661,6 +776,7 @@ class _SiteReviewState extends State<SiteReview> {
     await matchOne(r.m, query: q0);
     if (!mounted) return;
     setState(() {
+      r.byHand = r.m.match != null;
       settleRow(r);
       if (r.m.match != null) r.include = true;
     });
@@ -669,6 +785,7 @@ class _SiteReviewState extends State<SiteReview> {
   void _apply() {
     final rows = widget.rows;
     final site = widget.site;
+    final makeLists = shelves;
     Navigator.pop(context);
     Jobs.I.add(Job('Importing from ${importSites[site] ?? site}', (j) async {
       var added = 0, updated = 0, left = 0, failed = 0;
@@ -676,6 +793,7 @@ class _SiteReviewState extends State<SiteReview> {
       // Shows with a season added, or a rating of their own: show → that rating.
       final shows = <String, int?>{};
       final hearts = <String>{};
+      final books = <(String, BookInfo, String)>[];
       for (var i = 0; i < rows.length; i++) {
         if (!await j.checkpoint()) break;
         final r = rows[i];
@@ -702,9 +820,13 @@ class _SiteReviewState extends State<SiteReview> {
             st.batch(() {
               final t = st.title(r.have!.id)!;
               bool on(String k) => r.changes.containsKey(k) && (r.changeOn[k] ?? true);
+              final was = t.status, start0 = t.start?.toString(), end0 = t.end?.toString();
               if (on('status')) st.setStatus(t, r.status);
               final now = st.title(t.id)!;
               st.update(now, {
+                // Changing tab fills in today's date: put back what it was.
+                if (on('status') && r.status == S.completed) 'end': end0,
+                if (on('status') && r.status == S.progress && was != S.completed) 'start': start0,
                 if (on('start')) 'start': r.start,
                 if (on('end')) 'end': r.end,
                 if (on('rating')) 'rating': r.rating,
@@ -722,6 +844,7 @@ class _SiteReviewState extends State<SiteReview> {
                 shows.putIfAbsent(r.showId!, () => null);
                 hearts.add(r.showId!);
               }
+              if (r.book != null) books.add((t.id, r.book!, t.media));
               remember('updated', t.id);
             });
             updated++;
@@ -741,7 +864,8 @@ class _SiteReviewState extends State<SiteReview> {
             } catch (e) {
               failed++;
             }
-            final have = st.findBySource(f.source, f.sourceId);
+            r.m.match = f;
+            final have = haveFor(r);
             if (have != null) {
               remember('same', have.id);
               if (r.showId != null && (r.showRating ?? 0) > 0) shows[r.showId!] = r.showRating;
@@ -750,13 +874,15 @@ class _SiteReviewState extends State<SiteReview> {
             st.batch(() {
               final id = st.addTitle({
                 ...f.toFields(),
+                if (r.book != null) ..._bookFields(r, f),
                 if (r.start != null) 'start': r.start,
                 if (r.end != null && r.status == S.completed) 'end': r.end,
                 if (r.rating != null) 'rating': r.rating,
                 if (r.progress != null && r.status != S.completed) 'progress': r.progress,
                 if (r.runs.isNotEmpty) 'runs': [for (final x in r.runs) x.toJson()],
                 if (r.favourite) 'favourite': true,
-              }, status: r.status, source: 'import');
+              }, status: r.status, source: 'import', dates: false);
+              if (r.book != null) books.add((id, r.book!, r.kind!));
               for (final n in r.notes) {
                 st.addNote(id, n);
               }
@@ -773,10 +899,51 @@ class _SiteReviewState extends State<SiteReview> {
         j.progress(rows.length + k++, total: rows.length + shows.length, detail: 'Grouping seasons');
         await groupShow(id, rating, favourite: hearts.contains(id));
       }
+      final series = groupBookSeries(books);
+      if (makeLists) _shelfLists(books);
       j.progress(rows.length + shows.length, total: rows.length + shows.length);
-      final msg = 'Imported from ${importSites[site] ?? site}: $added added, $updated updated, $left left out${failed > 0 ? ' · $failed with fewer details (their lookups failed)' : ''}';
+      final msg = 'Imported from ${importSites[site] ?? site}: $added added, $updated updated, $left left out${series > 0 ? ' · $series series page${series == 1 ? '' : 's'} made' : ''}${failed > 0 ? ' · $failed with fewer details (their lookups failed)' : ''}';
       toast(msg);
       return msg;
     }, canPause: true));
   }
+}
+
+/// What a Goodreads book gets over the looked-up details: the name you know it
+/// by, its type, and your edition's pages.
+Map<String, Object?> _bookFields(ImpRow r, Found f) {
+  final b = r.book!;
+  final kind = r.kind!;
+  final own = !r.byHand && f.name != b.title;
+  return {
+    'media': kind,
+    if (own) 'name': b.title,
+    if (own) 'edited': ['name'],
+    if (own) 'altNames': {f.name, ...f.altNames}.toList(),
+    // Manga and light novels count chapters, which neither site knows.
+    'total': kind == 'book' ? (r.byHand ? f.total ?? b.pages : b.pages ?? f.total) : null,
+    'format': kind == 'book' ? 'Book' : 'Volume',
+    if (f.creators.isEmpty && b.author.isNotEmpty) 'creators': [b.author],
+    if (f.release == null && b.year != null) 'release': '${b.year}',
+  };
+}
+
+/// Your own shelves as lists (added to a list of the same name if there is one).
+void _shelfLists(List<(String, BookInfo, String)> books) {
+  final by = <String, List<String>>{};
+  for (final (id, b, _) in books) {
+    for (final s in b.shelves) {
+      (by[s] ??= []).add(id);
+    }
+  }
+  st.batch(() {
+    for (final MapEntry(key: name, value: ids) in by.entries) {
+      final have = st.lists.where((l) => normTitle(l.name) == normTitle(name)).firstOrNull;
+      if (have != null) {
+        st.addToList(have, ids);
+      } else {
+        st.create(T.list, {'name': name, 'items': ids, 'order': st.nextOrder(st.lists)}, source: 'import');
+      }
+    }
+  });
 }

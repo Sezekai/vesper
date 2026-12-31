@@ -809,7 +809,7 @@ class OpenLibrary extends Source {
     return [for (final d in ((r as Map?)?['docs'] as List? ?? const [])) _parse(d as Map)];
   }
 
-  Future<Found?> byIsbn(String isbn) async {
+  Future<Found?> byIsbn(String isbn, {bool detailed = true}) async {
     final r = await Net.I.getJson(Uri.https('openlibrary.org', '/search.json', {
       'isbn': isbn,
       'limit': '1',
@@ -817,7 +817,19 @@ class OpenLibrary extends Source {
     }));
     final docs = (r as Map?)?['docs'] as List? ?? const [];
     if (docs.isEmpty) return null;
-    return details(_parse(docs.first as Map));
+    final f = _parse(docs.first as Map);
+    return detailed ? details(f) : f;
+  }
+
+  /// The cover of exactly this edition (a volume's own, in its own language).
+  Future<String?> editionCover(String isbn) async {
+    try {
+      final e = await Net.I.getJson(Uri.https('openlibrary.org', '/isbn/$isbn.json')) as Map?;
+      final id = (e?['covers'] as List?)?.whereType<int>().where((c) => c > 0).firstOrNull;
+      return id == null ? null : 'https://covers.openlibrary.org/b/id/$id-L.jpg';
+    } catch (_) {
+      return null;
+    }
   }
 
   Found _parse(Map d) {

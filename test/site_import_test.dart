@@ -3,8 +3,11 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vesper/core/goodreads.dart';
 import 'package:vesper/core/model.dart';
+import 'package:vesper/core/net.dart';
 import 'package:vesper/core/site_import.dart';
+import 'package:vesper/core/store.dart';
 
 void main() {
   late Directory dir;
@@ -159,5 +162,77 @@ void main() {
     expect([for (final d in fr[0].dates) d.day], ['2025-01-07', '2025-01-09', '2025-01-06', '2025-01-05']);
     expect((fr[0].showRating, a.showRating, fr[0].showFavourite, a.showFavourite), (8, null, true, false));
     expect(b.entries.firstWhere((e) => e.name == 'Gone').unresolved, isNotNull);
+  });
+
+  test('Goodreads: shelves, dates, rereads, series and types', () async {
+    const head = 'Book Id,Title,Author,Author l-f,Additional Authors,ISBN,ISBN13,My Rating,Average Rating,Publisher,Binding,Number of Pages,Year Published,Original Publication Year,Date Read,Date Added,Bookshelves,Bookshelves with positions,Exclusive Shelf,My Review,Spoiler,Private Notes,Read Count,Owned Copies\n';
+    final f = file('goodreads_library_export.csv', '$head'
+        '1,"Dune Messiah (Dune, #2)",Frank  Herbert,"Herbert, Frank",,"=""0593098234""","=""9780593098233""",4,3.9,Ace,Paperback,336,2019,1969,2024/03/05,2024/01/02,"sci-fi, favorites","sci-fi (#3), favorites (#1)",read,"Good, <b>slow</b><br/>end",,lent to Sam,3,1\n'
+        '2,"Overlord, Vol. 1: The Undead King (Overlord Light Novels, #1)",Kugane Maruyama,,,"=""""","=""""",0,4.2,Yen On,Hardcover,256,2016,2012,,2024/02/01,currently-reading,,currently-reading,,,,1,0\n'
+        '3,"One Piece, Vol. 1: Romance Dawn (One Piece, #1)",Eiichiro Oda,,,"=""1569319014""","=""9781569319017""",5,4.4,VIZ Media,Paperback,216,2003,1997,,2024/02/01,,,read,,,,1,0\n'
+        '4,Infinite Jest,David Foster Wallace,,,"=""""","=""""",0,4.2,Back Bay,Paperback,1088,2005,1996,,2024/02/01,did-not-finish,,did-not-finish,,,,0,0\n'
+        '5,"The Lord of the Rings (The Lord of the Rings, #1-3)",J.R.R. Tolkien,,,"=""""","=""""",0,4.5,HMH,Paperback,1216,2005,1954,,2024/02/01,to-read,,to-read,,,,0,0\n');
+    final b = await readSiteFiles('goodreads', [f]);
+    final by = {for (final e in b.entries) e.key: e};
+    final d = by['1']!;
+    expect((d.status, d.rating, d.end, d.runs.length, d.favourite), (S.completed, 8, '2024-03-05', 2, true));
+    expect((d.book!.title, d.book!.series, d.book!.part, d.book!.author, d.book!.pages, d.year), ('Dune Messiah', 'Dune', 2, 'Frank Herbert', 336, 1969));
+    expect(d.book!.isbns, ['9780593098233', '0593098234']);
+    expect(d.book!.shelves, ['sci-fi', 'favorites']);
+    expect(d.note, 'Good, slow\nend\n\nlent to Sam');
+    expect([for (final x in d.dates) (x.day, x.auto)], [('2024-03-05', true), ('2024-01-02', false)]);
+    final o = by['2']!;
+    expect((o.status, o.rating, o.start, o.book!.kind, o.book!.series, o.book!.part), (S.progress, null, null, 'lightnovel', 'Overlord', 1));
+    final op = by['3']!;
+    expect((op.status, op.start, op.end, op.book!.kind), (S.completed, null, null, 'manga'), reason: 'no date read: only the day added is offered');
+    expect(by['4']!.status, S.dropped);
+    expect((by['5']!.status, by['5']!.book!.series, by['5']!.book!.part), (S.planned, 'The Lord of the Rings', null));
+  });
+
+  test('Goodreads names: several series, brackets, none', () {
+    expect(splitBookSeries('Mort (Discworld, #4; Death, #1)'), ('Mort', 'Discworld', 4));
+    expect(splitBookSeries('Edgedancer (The Stormlight Archive #2.5)'), ('Edgedancer', 'The Stormlight Archive', 2.5));
+    expect(splitBookSeries('Dawn (Re:ZERO (light novel), #3)'), ('Dawn', 'Re:ZERO', 3));
+    expect(splitBookSeries('Ubik (Penguin Classics)'), ('Ubik (Penguin Classics)', null, null));
+  });
+
+  test('Goodreads: finding books, and what happens when they aren\'t found', () async {
+    var down = false;
+    Net.I.fake = (method, uri, body) async {
+      if (down) throw const NetError('offline');
+      if (uri.host == 'www.googleapis.com') return {'items': <Object>[]};
+      if (uri.path == '/isbn/9781569319017.json') return {'covers': [-1, 77]};
+      final q = '${uri.queryParameters}';
+      Map doc(String k, String t, String a) => {'key': '/works/$k', 'title': t, 'author_name': [a], 'cover_i': 5};
+      if (q.contains('9781569319017')) return {'docs': [doc('A', 'ONE PIECE', 'Eiichiro Oda')]};
+      if (q.contains('Sapiens')) return {'docs': [doc('X', 'Sapiens', 'Someone Else'), doc('B', 'Sapiens', 'Yuval Noah Harari')]};
+      if (q.contains('Vol. 3')) return {'docs': [doc('C', 'Overlord, Vol. 2', 'Kugane Maruyama')]};
+      return {'docs': <Object>[]};
+    };
+    addTearDown(() => Net.I.fake = null);
+    var m = await findBook(BookInfo(title: 'One Piece, Vol. 1: Romance Dawn', id: '1', isbns: ['9781569319017'], part: 1, series: 'One Piece'));
+    expect((m.found!.sourceId, m.found!.cover), ('A', 'https://covers.openlibrary.org/b/id/77-L.jpg'), reason: 'a volume gets its own cover');
+    m = await findBook(BookInfo(title: 'Sapiens: A Brief History of Humankind', id: '2', author: 'Yuval Noah Harari'));
+    expect((m.found!.sourceId, m.confidence > 0.9), ('B', true), reason: 'the right author wins');
+    m = await findBook(BookInfo(title: 'Overlord, Vol. 3', id: '3', author: 'Kugane Maruyama', pages: 250));
+    expect((m.found!.source, m.found!.sourceId, m.found!.total), ('goodreads', '3', 250), reason: 'another volume is not this one');
+    down = true;
+    m = await findBook(BookInfo(title: 'Emma', id: '4', author: 'Jane Austen'));
+    expect((m.found, m.error != null), (null, true), reason: 'offline is not the same as not found');
+  });
+
+  test('imports leave unknown dates empty, and older wrong ones can be cleared', () {
+    final s = Store.open('${dir.path}/v.db');
+    final a = s.addTitle({'name': 'Emma', 'media': 'book', 'total': 400}, status: S.completed, source: 'import', dates: false);
+    expect((s.title(a)!.end, s.title(a)!.progress), (null, 400));
+    final b = s.addTitle({'name': 'Ubik', 'media': 'book'}, status: S.completed, source: 'import'); // as before 1.9.0
+    final c = s.addTitle({'name': 'Mort', 'media': 'book', 'start': '2020-01-02', 'end': '2020-01-02'}, status: S.completed, source: 'import');
+    final own = s.addTitle({'name': 'Dawn', 'media': 'book'}, status: S.completed);
+    for (final x in [a, b, c]) {
+      s.rememberImport('goodreads', x, 'added', titleId: x);
+    }
+    expect([for (final t in s.importDayDates()) t.id], [b]);
+    s.clearImportDayDates();
+    expect((s.title(b)!.end, s.title(c)!.end.toString(), s.title(own)!.end != null), (null, '2020-01-02', true));
   });
 }
