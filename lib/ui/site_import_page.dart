@@ -923,8 +923,10 @@ Map<String, Object?> _bookFields(ImpRow r, Found f) {
     // Manga and light novels count chapters, which neither site knows.
     'total': kind == 'book' ? (r.byHand ? f.total ?? b.pages : b.pages ?? f.total) : null,
     'format': kind == 'book' ? 'Book' : 'Volume',
-    if (f.creators.isEmpty && b.author.isNotEmpty) 'creators': [b.author],
-    if (f.release == null && b.year != null) 'release': '${b.year}',
+    // Volumes are often filed in Japanese: the author the way Goodreads has it.
+    if (b.author.isNotEmpty && !f.creators.any((c) => RegExp('[a-zA-Z]{3}').hasMatch(c) && sameAuthor(b.author, [c]))) 'creators': [b.author],
+    // First published, not when this translation was.
+    if (b.year != null && (f.year == null || b.year! < f.year!)) 'release': '${b.year}',
   };
 }
 

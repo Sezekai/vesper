@@ -207,9 +207,17 @@ double bookFit(BookInfo b, Found f) {
   if (brief > s) s = brief;
   if (!sameAuthor(b.author, f.creators)) s -= 0.45;
   final v = _vol.firstMatch(b.title)?.group(1);
-  if (v != null && _vol.firstMatch(f.name)?.group(1) != v) s -= 0.45;
+  if (v != null && !_sameVolume(v, b.title, f.name)) s -= 0.45;
   if (b.year != null && f.year != null && (b.year! - f.year!).abs() > 3) s -= 0.05;
   return s.clamp(0.0, 1.0);
+}
+
+/// The same volume number, or (when the result's name has none) the same subtitle.
+bool _sameVolume(String no, String title, String found) {
+  final other = _vol.firstMatch(found)?.group(1) ?? RegExp(r'[^\d.](\d{1,3})\b').firstMatch(found)?.group(1);
+  if (other != null) return other == no;
+  final sub = title.split(RegExp(r':\s')).skip(1).join(' ');
+  return sub.isNotEmpty && _letters(found).contains(_letters(sub));
 }
 
 class BookMatch {
@@ -221,6 +229,10 @@ class BookMatch {
   /// Neither site answered: it isn't known whether they have it.
   final String? error;
 }
+
+/// Google Books turns people away for a while when it's busy: don't ask again
+/// (and wait again) for every book of a long import.
+DateTime? _googleBusyUntil;
 
 /// Finds a book: by its ISBN, then by name and author, then (when neither site
 /// has it) from what the file itself says.
@@ -244,9 +256,18 @@ Future<BookMatch> findBook(BookInfo b) async {
   final others = <Found>[];
   Found? best;
   var conf = 0.0;
-  for (final s in [lk.openLibrary, lk.googleBooks]) {
+  final short = b.title.split(RegExp(r':\s')).first;
+  final tries = [
+    (lk.openLibrary, '$short ${b.author}'),
+    // A volume's own subtitle finds it better than "Vol. 3" does.
+    if (_vol.hasMatch(b.title)) (lk.openLibrary, b.title.replaceAll(_vol, ' ').replaceAll(RegExp(r'[^\w\sÀ-￿]+'), ' ').replaceAll(RegExp(r'\s+'), ' ')),
+    (lk.googleBooks, '$short ${b.author}'),
+  ];
+  for (final (s, q) in tries) {
+    final google = s == lk.googleBooks;
+    if (google && (_googleBusyUntil?.isAfter(DateTime.now()) ?? false)) continue;
     try {
-      final r = await s.search('${b.title.split(RegExp(r':\s')).first} ${b.author}'.trim(), media: 'book');
+      final r = await s.search(q.trim(), media: 'book');
       answered = true;
       others.addAll(r.take(8));
       for (final f in r) {
@@ -255,6 +276,7 @@ Future<BookMatch> findBook(BookInfo b) async {
       }
       if (conf >= 0.75) break;
     } catch (e) {
+      if (google) _googleBusyUntil = DateTime.now().add(const Duration(minutes: 10));
       why ??= e;
     }
   }
