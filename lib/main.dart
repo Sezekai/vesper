@@ -35,7 +35,7 @@ import 'core/version.dart';
 import 'core/sync.dart';
 import 'core/sync_service.dart';
 import 'core/win_screen.dart';
-import 'ui/common.dart' show ToastKind, toast;
+import 'ui/widgets.dart';
 import 'ui/add_dialog.dart';
 import 'ui/app.dart';
 import 'ui/app_icon.dart';
