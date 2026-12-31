@@ -19,6 +19,7 @@ import 'core/covers.dart';
 import 'core/jobs.dart';
 import 'core/log.dart';
 import 'core/model.dart';
+import 'core/crash_report.dart';
 import 'core/net.dart';
 import 'core/paths.dart';
 import 'core/platform.dart';
@@ -34,6 +35,7 @@ import 'core/version.dart';
 import 'core/sync.dart';
 import 'core/sync_service.dart';
 import 'core/win_screen.dart';
+import 'ui/common.dart' show ToastKind, toast;
 import 'ui/add_dialog.dart';
 import 'ui/app.dart';
 import 'ui/app_icon.dart';
@@ -133,10 +135,15 @@ Future<void> main(List<String> args) async {
   // Safe mode after two unclean exits in a row: the background checks stay off.
   final marker = File(p.join(AppPaths.I.data, 'running.marker'));
   var unclean = 0;
-  if (marker.existsSync()) unclean = (int.tryParse(marker.readAsStringSync().trim()) ?? 0) + 1;
+  WindowsCrash? crash;
+  if (marker.existsSync()) {
+    unclean = (int.tryParse(marker.readAsStringSync().trim()) ?? 0) + 1;
+    // The marker was written when that run started.
+    crash = WindowsCrash.latest(marker.lastModifiedSync());
+  }
   marker.writeAsStringSync('$unclean');
   final safeMode = unclean >= 2 && !selftest;
-  if (unclean >= 1) AppLog.I.warn('Vesper didn\'t close properly last time.');
+  if (unclean >= 1) AppLog.I.warn('Vesper didn\'t close properly last time.${crash == null ? '' : ' Windows says it stopped in ${crash.text}.'}');
   if (safeMode) {
     AppLog.I.warn('Vesper didn\'t close properly twice in a row, so automatic backups and release-date checks are off for this run. '
         'They come back next time Vesper starts after closing normally.');
@@ -218,6 +225,10 @@ Future<void> main(List<String> args) async {
       return;
     }
     if (!isPhone) AppIcon.I.start();
+    if (graphicsCard() case final card?) AppLog.I.info('Drawing with: $card');
+    if (crash?.driver case final d?) {
+      Timer(const Duration(seconds: 3), () => toast('Vesper closed last time because the $d graphics driver failed. If it keeps happening, update that driver.', ToastKind.info));
+    }
     watchForUpdates();
     afterUpdate(lastVersion: lastVersion);
     if (!safeMode) {
@@ -489,6 +500,7 @@ Future<void> _runSelftest() async {
     check(AppUpdater.newer('1.10.0', '1.9.2') && !AppUpdater.newer('1.4.1', '1.4.1') && !AppUpdater.newer('1.4.0', '1.4.1'), 'versions compare correctly');
     final up = AppUpdater.I;
     await up.check();
+    out.writeln('NOTE drawing with: ${graphicsCard() ?? 'not known'}');
     out.writeln('NOTE update check against GitHub: ${up.checkError ?? 'newest is ${up.latest?.version}'}');
     up.latest = _pretendUpdate('-windows.zip');
     nav.changed();

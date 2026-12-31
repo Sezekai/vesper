@@ -5,6 +5,7 @@ Vesper 1.9.0
   - Goodreads calls everything a book, so Vesper works out which are manga, light novels or comics. You can change it for each one.
   - Your own shelves can become lists.
   - Books that Open Library and Google Books don't have are still added, from what the file says.
+- **Fixed: closing by itself while scrolling (PC).** The NVIDIA graphics driver was failing while it drew covers. On a laptop with two graphics cards, Vesper now uses the built-in one. If a driver ever closes it again, Vesper says so the next time it starts.
 - **Fixed: wrong finish dates from imports.** Finished titles with no date on the other site were given the day of the import. Now they have no date. If you have any, Settings → Data → Imports from other sites shows a button to clear them.
 
 Vesper 1.8.1

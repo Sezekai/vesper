@@ -1,8 +1,32 @@
 #include "flutter_window.h"
 
+#include <dxgi.h>
+
+#include <cstdio>
 #include <optional>
+#include <string>
 
 #include "flutter/generated_plugin_registrant.h"
+
+std::wstring VesperLogsDir();  // main.cpp
+
+// Notes which graphics card Vesper draws with, for the log.
+static void WriteGraphicsCard(flutter::FlutterView* view) {
+  std::wstring logs = VesperLogsDir();
+  if (logs.empty()) return;
+  std::wstring name = L"none (drawn by the processor)";
+  IDXGIAdapter* adapter = view->GetGraphicsAdapter();
+  if (adapter) {
+    DXGI_ADAPTER_DESC desc;
+    if (SUCCEEDED(adapter->GetDesc(&desc))) name = desc.Description;
+    adapter->Release();
+  }
+  FILE* f = nullptr;
+  if (_wfopen_s(&f, (logs + L"\\graphics.txt").c_str(), L"w, ccs=UTF-8") == 0 && f) {
+    fwprintf(f, L"%s\n", name.c_str());
+    fclose(f);
+  }
+}
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -24,6 +48,7 @@ bool FlutterWindow::OnCreate() {
   if (!flutter_controller_->engine() || !flutter_controller_->view()) {
     return false;
   }
+  WriteGraphicsCard(flutter_controller_->view());
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 

@@ -13,7 +13,7 @@
 // If Vesper crashes outside its Dart code (a native library, a plugin
 // host, the graphics driver), this writes a short report and a small dump to
 // the logs folder, so the cause can be found.
-static std::wstring VesperLogsDir() {
+std::wstring VesperLogsDir() {
   wchar_t buf[MAX_PATH * 2];
   DWORD n = ::GetEnvironmentVariableW(L"VESPER_DATA", buf, MAX_PATH * 2);
   std::wstring base;
@@ -95,6 +95,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
       GetCommandLineArguments();
 
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
+
+  // Covers don't need the gaming card: on a laptop with two, use the built-in
+  // graphics. It saves battery, and NVIDIA's driver (nvwgf2umx.dll) has shut
+  // Vesper down while scrolling. With only one card, that one is used.
+  project.set_gpu_preference(flutter::GpuPreference::LowPowerPreference);
 
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);

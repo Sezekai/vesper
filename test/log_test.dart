@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vesper/core/crash_report.dart';
 import 'package:vesper/core/imports.dart';
 
 void main() {
@@ -26,5 +27,15 @@ void main() {
     expect((it[6].name, it[6].season, it[6].rating), ('The 100 Girlfriends Who Really, Really, Really, Really, Really Love You', 2, 9));
     expect((it[7].name, it[7].status, it[7].start, it[7].end, it[7].rating), ('The Rehearsal', 'progress', '2025-10-14', null, null));
     expect((it[8].name, it[8].year, it[8].group, it[8].end, it[8].rating), ('Dune', 1965, 'read', '2025-01-03', 10));
+  });
+
+  test('Windows\' own crash report says whose driver failed', () {
+    const t = 'Version=1\r\nEventType=BEX64\r\nSig[0].Name=Application Name\r\nSig[0].Value=Vesper.exe\r\nSig[3].Name=Fault Module Name\r\nSig[3].Value=nvwgf2umx.dll\r\n'
+        'Sig[4].Name=Fault Module Version\r\nSig[4].Value=32.0.16.2114\r\nSig[7].Name=Exception Code\r\nSig[7].Value=c0000409\r\n';
+    final bytes = [0xFF, 0xFE, for (final u in t.codeUnits) ...[u & 255, u >> 8]];
+    final c = WindowsCrash.parse(bytes, DateTime(2026, 12, 31))!;
+    expect((c.module, c.version, c.code, c.driver), ('nvwgf2umx.dll', '32.0.16.2114', 'c0000409', 'NVIDIA'));
+    expect(WindowsCrash(DateTime(2026), 'ntdll.dll', '', '').driver, isNull);
+    expect(WindowsCrash.parse(const [], DateTime(2026)), isNull);
   });
 }
