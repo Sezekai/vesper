@@ -223,6 +223,7 @@ void main() {
 
   test('imports leave unknown dates empty, and older wrong ones can be cleared', () {
     final s = Store.open('${dir.path}/v.db');
+    addTearDown(s.close); // before the folder goes: Windows won't delete an open file
     final a = s.addTitle({'name': 'Emma', 'media': 'book', 'total': 400}, status: S.completed, source: 'import', dates: false);
     expect((s.title(a)!.end, s.title(a)!.progress), (null, 400));
     final b = s.addTitle({'name': 'Ubik', 'media': 'book'}, status: S.completed, source: 'import'); // as before 1.9.0
